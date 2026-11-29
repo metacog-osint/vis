@@ -383,6 +383,8 @@ def score_zone_days(zone_models, days, now=None, model_ids=None):
             }
         out.append({"day": day_str, "from": times[i0][:13] + ":00Z", "hours": i1 - i0, "colour": worst,
                     "models_present": len(models_contributing), "hazards": hazards_out})
+        if not hazards_out:   # no model sent a value for any hazard: no data (drawn grey), never green
+            out[-1]["colour"] = "none"
     return out
 
 
