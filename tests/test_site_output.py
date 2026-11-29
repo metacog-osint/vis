@@ -1,0 +1,225 @@
+"""The files the site serves, built the way build.yml builds them, checked as a reader would load them.
+
+A forecast for every point in config/points.json (synthetic ensemble members, with gaps in some hours as
+Open-Meteo sends them), the location detail (network replaced by a stand-in) and a verification file go through
+tools/build_site.py's command line into a temporary folder. The tests then check every data file parses as strict
+JSON (no NaN or Infinity, which browsers refuse), that no point is lost between the forecast and the feed, that
+values are in range and times parse, that every file the page links to exists, and that the kit's linter passes the
+feed. Offline."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "doctrine" / "kit" / "python"))
+sys.path.insert(0, str(ROOT / "tests"))
+import build_site  # noqa: E402
+import feed_v2  # noqa: E402
+import forecast  # noqa: E402
+import locations  # noqa: E402
+import verify  # noqa: E402
+from test_vis import _fake_open_meteo_and_awc, _synthetic_model  # noqa: E402
+
+GENERATED = "2026-11-01T00:00:00Z"
+DAYS = 3
+COLOURS = ("green", "yellow", "amber", "red")
+# Written into site/data by build steps after tools/build_site.py (tools/wxmap.py); the page hides the map's layers
+# while the file is missing.
+WRITTEN_LATER = {"data/wxmap.json"}
+
+
+def strict_json(text):
+    def refuse(name):
+        raise ValueError(f"{name} is not JSON")
+    return json.loads(text, parse_constant=refuse)
+
+
+def parse_time(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def model_for(i):
+    """Point 0 has sustained strong gusts (Amber), point 1 severe gusts (Red), the rest quiet weather; every third
+    point has a member with missing hours, as Open-Meteo sends null for hours a member lacks."""
+    gust = 75.0 if i == 0 else 110.0 if i == 1 else 25.0
+    m = _synthetic_model(hours=24 * DAYS, members=4, gust=gust, cloud=30.0)
+    if i % 3 == 2:
+        h = m["hourly"]
+        for k in ("wind_gusts_10m_member02", "visibility_member03"):
+            h[k] = [None if t % 5 == 0 else v for t, v in enumerate(h[k])]
+    return m
+
+
+def build_everything(folder):
+    points = forecast.expand_points(forecast.load_zones())
+    by_model = {mid: [model_for(i) for i in range(len(points))] for mid, _ in forecast.MODELS}
+    doc = forecast.build_forecast_doc(points, by_model, days=DAYS, generated_at=GENERATED)
+    out, site, metar_dir = folder / "out", folder / "site", folder / "metar"
+    out.mkdir()
+    (out / "forecast.json").write_text(json.dumps(doc), encoding="utf-8")
+    loc = locations.build(doc, None, now=datetime(2026, 11, 22, 4, 30, tzinfo=timezone.utc),
+                          opener=_fake_open_meteo_and_awc, wait=lambda s: None, metar_dir=str(metar_dir))
+    (out / "locations.json").write_text(json.dumps(loc), encoding="utf-8")
+    (out / "verification.json").write_text(json.dumps(verify.score([])), encoding="utf-8")
+    with contextlib.redirect_stdout(io.StringIO()):
+        code = build_site.main(["--in", str(out / "forecast.json"), "--out", str(site),
+                                "--verification", str(out / "verification.json"),
+                                "--locations", str(out / "locations.json")])
+    return points, doc, site, code
+
+
+class BuiltSiteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._td = tempfile.TemporaryDirectory()
+        cls.dir = Path(cls._td.name)
+        cls.points, cls.doc, cls.site, cls.code = build_everything(cls.dir)
+        cls.feed = strict_json((cls.site / "data" / "feed.geojson").read_text(encoding="utf-8"))
+        cls.served = strict_json((cls.site / "data" / "forecast.json").read_text(encoding="utf-8"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._td.cleanup()
+
+    def test_build_exits_0_and_writes_the_expected_files(self):
+        self.assertEqual(self.code, 0)
+        for rel in ("index.html", "404.html", "style.css", "vis.js", "_headers", "data/forecast.json",
+                    "data/feed.geojson", "data/locations.json", "data/verification.json"):
+            p = self.site / rel
+            self.assertTrue(p.is_file() and p.stat().st_size > 0, rel)
+
+    def test_every_data_file_is_strict_json(self):
+        files = sorted((self.site / "data").rglob("*.json")) + [self.site / "data" / "feed.geojson"]
+        self.assertGreater(len(files), len(self.points))
+        for p in files:
+            text = p.read_text(encoding="utf-8")
+            with self.subTest(p.name):
+                strict_json(text)
+                self.assertNotRegex(text, r"\b(NaN|-?Infinity)\b")
+
+    def test_the_served_forecast_is_the_forecast_built(self):
+        self.assertEqual(self.served, json.loads(json.dumps(self.doc)))
+        self.assertEqual([z["id"] for z in self.served["zones"]], [p["id"] for p in self.points])
+
+    def test_every_point_has_every_day_and_values_in_range(self):
+        day0 = datetime(2026, 11, 1).date()
+        for z in self.served["zones"]:
+            with self.subTest(z["id"]):
+                self.assertEqual([d["day"] for d in z["days"]],
+                                 [(day0 + timedelta(days=k)).isoformat() for k in range(DAYS)])
+                self.assertTrue(-90 <= z["lat"] <= 90 and -180 <= z["lon"] <= 180)
+                for d in z["days"]:
+                    self.assertIn(d["colour"], COLOURS)
+                    self.assertTrue(d["hazards"])
+                    worst = max((v["colour"] for v in d["hazards"].values()), key=COLOURS.index)
+                    self.assertEqual(d["colour"], worst)
+                    for hid, v in d["hazards"].items():
+                        self.assertTrue(0.0 <= v["p_red"] <= v["p_amber"] <= 1.0, (hid, v))
+                        self.assertGreater(v["members"], 0)
+                        self.assertIn(v["colour"], COLOURS)
+        by_id = {z["id"]: z for z in self.served["zones"]}
+        self.assertEqual(by_id[self.points[0]["id"]]["days"][0]["colour"], "amber")
+        self.assertEqual(by_id[self.points[1]["id"]]["days"][0]["colour"], "red")
+
+    def test_the_feed_has_one_item_per_point_and_none_dropped(self):
+        f = self.feed
+        self.assertEqual(f["type"], "FeatureCollection")
+        self.assertEqual(f["dropped"], [])
+        self.assertEqual(len(f["features"]), len(self.points) + 1)    # the summary and one per point
+        ids = [x["properties"]["id"] for x in f["features"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        subjects = {x["properties"]["subject_id"] for x in f["features"]}
+        for p in self.points:
+            self.assertIn(f"vis:zone:{p['id']}", subjects)
+
+    def test_feed_items_carry_positions_probabilities_and_times_that_parse(self):
+        pos = {f"vis:zone:{p['id']}": [p["lon"], p["lat"]] for p in self.points}
+        parse_time(self.feed["generated_at"])
+        for x in self.feed["features"]:
+            p = x["properties"]
+            with self.subTest(p["id"]):
+                self.assertEqual(x["type"], "Feature")
+                if p["subject_id"] in pos:
+                    self.assertEqual(x["geometry"]["type"], "Point")
+                    lon, lat = x["geometry"]["coordinates"][:2]
+                    self.assertTrue(-180 <= lon <= 180 and -90 <= lat <= 90)
+                    self.assertAlmostEqual(lon, pos[p["subject_id"]][0], places=2)
+                    self.assertAlmostEqual(lat, pos[p["subject_id"]][1], places=2)
+                    self.assertTrue(0.0 <= p["probability"] <= 1.0)
+                for k in ("event_start", "event_end", "valid_until", "data_as_of", "published_at"):
+                    if p.get(k) is not None:
+                        parse_time(p[k])
+                if p.get("event_end") is not None:
+                    self.assertLessEqual(parse_time(p["event_start"]), parse_time(p["event_end"]))
+
+    def test_location_index_and_detail_files_match_the_points(self):
+        idx = strict_json((self.site / "data" / "locations.json").read_text(encoding="utf-8"))
+        self.assertEqual([r["id"] for r in idx["points"]], [p["id"] for p in self.points])
+        for r in idx["points"]:
+            detail = strict_json((self.site / r["detail"]).read_text(encoding="utf-8"))
+            self.assertEqual((detail["id"], detail["schema"]), (r["id"], "vis-location/1"))
+
+    def test_every_local_file_the_pages_link_to_exists(self):
+        refs = re.compile(r'(?:href|src)="([^"#:]+)"')
+        for page in ("index.html", "404.html"):
+            html = (self.site / page).read_text(encoding="utf-8")
+            for ref in refs.findall(html):
+                rel = ref.lstrip("/")
+                if rel in WRITTEN_LATER:
+                    continue
+                if rel == "" or rel.endswith("/"):
+                    rel += "index.html"
+                with self.subTest(page=page, ref=ref):
+                    self.assertTrue((self.site / rel).is_file() or (ROOT / "site" / rel).is_file(), ref)
+        imports = re.compile(r'^import .* from "(\./[^"]+)"', re.M)
+        for js in sorted((ROOT / "site").glob("*.js")):
+            for ref in imports.findall(js.read_text(encoding="utf-8")):
+                self.assertTrue((js.parent / ref).resolve().is_file(), f"{js.name}: {ref}")
+
+    def test_kit_linter_passes_the_built_feed(self):
+        r = subprocess.run([sys.executable, str(ROOT / "doctrine" / "kit" / "tic.py"), "lint",
+                            str(self.site / "data" / "feed.geojson")], cwd=ROOT, capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
+
+
+class MissingModelDataTests(unittest.TestCase):
+    """A point for which no model sends any value (every member null). Today the forecast gives its days the colour
+    green with no hazards (the page reads "All hazards below Yellow"), and feed_v2.build_feed leaves the point out
+    without listing it in `dropped`. Both tests are expected to fail until that changes."""
+
+    def build(self):
+        points = forecast.expand_points(forecast.load_zones())[:2]
+        good = _synthetic_model(hours=24 * DAYS)
+        empty = _synthetic_model(hours=24 * DAYS)
+        for k in empty["hourly"]:
+            if k != "time":
+                empty["hourly"][k] = [None] * (24 * DAYS)
+        by_model = {mid: [good, empty] for mid, _ in forecast.MODELS}
+        return points, forecast.build_forecast_doc(points, by_model, days=DAYS, generated_at=GENERATED)
+
+    @unittest.expectedFailure
+    def test_a_point_without_data_is_not_shown_green(self):
+        _, doc = self.build()
+        self.assertEqual(doc["zones"][1]["days"][0]["models_present"], 0)
+        self.assertNotEqual(doc["zones"][1]["days"][0]["colour"], "green")
+
+    @unittest.expectedFailure
+    def test_a_point_without_data_is_listed_in_the_feed_or_its_dropped_list(self):
+        points, doc = self.build()
+        fc = feed_v2.build_feed(doc)
+        self.assertEqual(len(fc["features"]) - 1 + len(fc["dropped"]), len(points))
+
+
+if __name__ == "__main__":
+    unittest.main()
