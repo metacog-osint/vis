@@ -324,6 +324,7 @@ h1 .sub {
 .col-yellow { background: #FFF1B8; color: #5C4A00; }
 .col-amber  { background: #FFD7A6; color: #7A3B00; }
 .col-red    { background: #F7B5B5; color: #7A1010; }
+.col-none   { background: #E3E6EA; color: #3D4652; }   /* no model data: grey, never read as quiet */
 .chip-conf {
   display: inline-block;
   padding: 3px 9px;
@@ -603,6 +604,7 @@ function dayCell(d, hz) {
     const sev = level === "red" && v.colour !== "red" ? ' <span class="small" title="This colour comes from the chance of the severe (red) threshold. Yellow starts at 5%, Amber at 20%, Red at 45%.">(severe threshold)</span>' : "";
     return `<div class="driver-line"><b>${esc(hz[k]?.name || k)}${esc(lim)}</b>: ${esc(term)} · <span class="mono">${Math.round(p * 100)}%</span>${sev}</div>`;
   });
+  if (d.colour === "none") return '<td class="day-cell col-none"><div class="day-head">NO DATA</div><div class="driver-line">No model sent values for this day</div></td>';
   return `<td class="day-cell col-${esc(d.colour)}"><div class="day-head">${esc(d.colour.toUpperCase())}</div>${
     lines.join("") || '<div class="driver-line">All hazards below Yellow</div>'
   }</td>`;

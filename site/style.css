@@ -100,6 +100,7 @@ h1 .sub {
 .col-yellow { background: #FFF1B8; color: #5C4A00; }
 .col-amber  { background: #FFD7A6; color: #7A3B00; }
 .col-red    { background: #F7B5B5; color: #7A1010; }
+.col-none   { background: #E3E6EA; color: #3D4652; }   /* no model data: grey, never read as quiet */
 .chip-conf {
   display: inline-block;
   padding: 3px 9px;

@@ -208,7 +208,6 @@ class MissingModelDataTests(unittest.TestCase):
         by_model = {mid: [good, empty] for mid, _ in forecast.MODELS}
         return points, forecast.build_forecast_doc(points, by_model, days=DAYS, generated_at=GENERATED)
 
-    @unittest.expectedFailure
     def test_a_point_without_data_is_not_shown_green(self):
         _, doc = self.build()
         self.assertEqual(doc["zones"][1]["days"][0]["models_present"], 0)
