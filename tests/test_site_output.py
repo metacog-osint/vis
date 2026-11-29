@@ -194,9 +194,9 @@ class BuiltSiteTests(unittest.TestCase):
 
 
 class MissingModelDataTests(unittest.TestCase):
-    """A point for which no model sends any value (every member null). Today the forecast gives its days the colour
-    green with no hazards (the page reads "All hazards below Yellow"), and feed_v2.build_feed leaves the point out
-    without listing it in `dropped`. Both tests are expected to fail until that changes."""
+    """A point for which no model sends any value (every member null). Its days must not read green (they take the
+    colour "none", drawn grey), and feed_v2.build_feed must list the point in `dropped` rather than leave it out
+    unseen."""
 
     def build(self):
         points = forecast.expand_points(forecast.load_zones())[:2]
@@ -213,11 +213,11 @@ class MissingModelDataTests(unittest.TestCase):
         self.assertEqual(doc["zones"][1]["days"][0]["models_present"], 0)
         self.assertNotEqual(doc["zones"][1]["days"][0]["colour"], "green")
 
-    @unittest.expectedFailure
     def test_a_point_without_data_is_listed_in_the_feed_or_its_dropped_list(self):
         points, doc = self.build()
         fc = feed_v2.build_feed(doc)
         self.assertEqual(len(fc["features"]) - 1 + len(fc["dropped"]), len(points))
+        self.assertTrue(any(d["id"].endswith(f":zone:{points[1]['id']}") for d in fc["dropped"]), fc["dropped"])
 
 
 if __name__ == "__main__":

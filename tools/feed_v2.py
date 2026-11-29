@@ -77,7 +77,7 @@ SRC_ASTRO = {
     "descriptor": "Deterministic solar twilight, moonrise/moonset, lunar disc fraction and low-light dark minutes.",
 }
 
-COLOUR_RANK = {"green": 0, "yellow": 1, "amber": 2, "red": 3}
+COLOUR_RANK = {"none": -1, "green": 0, "yellow": 1, "amber": 2, "red": 3}   # "none": a day with no model data
 
 
 def _clamp_prob(p: float) -> float:
@@ -239,6 +239,7 @@ def build_feed(forecast_doc: dict) -> dict:
     left_out = [m for m in forecast_doc.get("models", []) if not m.get("used", True)]
 
     feats = []
+    no_data = []   # points with no model data in the 72-hour window: listed in `dropped`, never left out unseen
     zones_amber_or_red = set()
     all_zones = set()
 
@@ -247,7 +248,9 @@ def build_feed(forecast_doc: dict) -> dict:
         alternate = z.get("role") == "alternate"
         all_zones.add(zone_id)
         days_72h = z.get("days", [])[:3]
-        if not days_72h:
+        if not days_72h or not any(d.get("hazards") for d in days_72h):
+            no_data.append({"id": f"vis:{day0}:zone:{z['id']}",
+                            "errors": ["no data: no model sent values for this point in the 72-hour window"]})
             continue
         best_day = days_72h[0]
         best_hid = "wind"
@@ -476,7 +479,7 @@ def build_feed(forecast_doc: dict) -> dict:
     feats.insert(0, {"type": "Feature", "geometry": None, "properties": head_props})
 
     regs = registers.ids(DOCTRINE)
-    kept, dropped = [], []
+    kept, dropped = [], list(no_data)
     for f in feats:
         errs = [f"{std}: {m}" for std, sev, m in contract.check(f, regs) if sev == "error"]
         if errs:
