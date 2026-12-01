@@ -45,22 +45,23 @@ INDEX_HTML = """<!doctype html>
       <div>
         <p class="eyebrow">The Intelligence Company · Physical Environment</p>
         <h1>Vis <span class="sub">Operational weather &amp; illumination</span></h1>
-        <p class="lede">How likely the next seven days’ weather is to degrade operations at a reference airfield or port in each conflict zone, from up to 82 ensemble members (NOAA GEFS 31, ECMWF IFS 51), and tonight’s light.</p>
-        <p class="caveat">These are forecasts with indicative thresholds, not an official forecast and not for flight planning. <a href="https://github.com/metacog-osint/vis/blob/main/doctrine/method.md" rel="noopener">How Vis reads them</a>.</p>
+        <p class="lede">How likely the next seven days’ weather is to degrade operations at a reference airfield or port in each conflict zone, from up to 82 <a href="https://theintelligence.company/glossary/#ensemble-forecast" title="Ensemble forecast: one model run many times from slightly different starts; the share of runs that reach a threshold is the chance">ensemble members</a> (NOAA <a href="https://theintelligence.company/glossary/#gefs" title="GEFS: NOAA’s Global Ensemble Forecast System">GEFS</a> 31, <a href="https://theintelligence.company/glossary/#ecmwf" title="ECMWF: the European Centre for Medium-Range Weather Forecasts">ECMWF</a> IFS 51), and tonight’s <a href="https://theintelligence.company/glossary/#illumination" title="Illumination: how much sun and moon light there is at night">light</a>.</p>
+        <p class="caveat">These are forecasts with <a href="https://theintelligence.company/glossary/#indicative-limit" title="Indicative limit: a typical threshold, not any platform’s real limit">indicative thresholds</a>, not an official forecast and not for flight planning. <a href="https://github.com/metacog-osint/vis/blob/main/doctrine/method.md" rel="noopener">How Vis reads them</a>.</p>
         <details class="terms" id="terms">
           <summary>Terms on this page</summary>
           <dl>
             <dt>Ensemble members</dt><dd>One model run many times from slightly different starting conditions. The share of members that reach a threshold is the percentage shown.</dd>
             <dt>GEFS, ECMWF IFS</dt><dd>NOAA’s Global Ensemble Forecast System (31 members) and the European Centre for Medium-Range Weather Forecasts’ Integrated Forecasting System ensemble (51 members).</dd>
-            <dt>00Z, 12Z, UTC</dt><dd>Times in Coordinated Universal Time (Z, “Zulu”). Each day column is a UTC day.</dd>
-            <dt>ICD 203 term</dt><dd>The fixed likelihood words of the US intelligence community’s analytic standards (Intelligence Community Directive 203), such as “very unlikely” for 5 to 20%.</dd>
+            <dt>00Z, 12Z, <a href="https://theintelligence.company/glossary/#utc" title="UTC: Coordinated Universal Time, also written Z or Zulu">UTC</a></dt><dd>Times in Coordinated Universal Time (Z, “Zulu”). Each day column is a UTC day.</dd>
+            <dt><a href="https://theintelligence.company/glossary/#likelihood" title="Likelihood: how probable something is, in fixed words">ICD 203 term</a></dt><dd>The fixed likelihood words of the US intelligence community’s analytic standards (Intelligence Community Directive 203), such as “very unlikely” for 5 to 20%.</dd>
             <dt>Green, Yellow, Amber, Red</dt><dd>The UK Met Office’s likelihood-by-impact colours: no significant impact, be aware, be prepared, take action.</dd>
             <dt>ICAO code</dt><dd>The four-letter airport code from the International Civil Aviation Organization, as in UKBB for Kyiv Boryspil.</dd>
             <dt>METAR</dt><dd>An airfield’s routine weather observation report.</dd>
-            <dt>ISR, UAS, VFR</dt><dd>Intelligence, surveillance and reconnaissance; uncrewed aircraft systems (drones); visual flight rules, flying by sight rather than instruments.</dd>
+            <dt><a href="https://theintelligence.company/glossary/#isr" title="ISR: intelligence, surveillance and reconnaissance">ISR</a>, UAS, VFR</dt><dd>Intelligence, surveillance and reconnaissance; uncrewed aircraft systems (drones); visual flight rules, flying by sight rather than instruments.</dd>
             <dt>JP 3-59</dt><dd>US joint doctrine publication 3-59, Meteorological and Oceanographic Operations.</dd>
             <dt>DRC, M23, NATO</dt><dd>The Democratic Republic of the Congo; the March 23 Movement, an armed group in its east; the North Atlantic Treaty Organization.</dd>
             <dt>Civil dusk and dawn</dt><dd>When the sun is 6° below the horizon, the end and start of usable daylight.</dd>
+            <dt>Forecast, Computed, Measured</dt><dd>How we know each part of the page. Every day column is a forecast from the ensembles, not an observation. Tonight’s light is computed from the sun’s and moon’s positions. A METAR in a point’s detail is measured at the station.</dd>
           </dl>
         </details>
       </div>
@@ -141,6 +142,7 @@ INDEX_HTML = """<!doctype html>
           <li><b>What sets a cell’s colour:</b> each hazard has an amber and a more severe red threshold, and the colour comes from the chance of reaching either one. Yellow: at least 20% for the amber threshold, or at least 5% for the red one. Amber: at least 45% for amber, or 20% for red. Red: at least 45% for red. A severe outcome therefore colours a cell at a low chance, and the line names the threshold behind the colour. Example: “Low cloud cover ≥ 95 %: Very unlikely · 6% (severe threshold)” is Yellow, because 6% is above the 5% needed for the severe threshold. The day’s colour is its worst hazard. Low cloud cover, and the low ceiling while it is on trial, never go above Yellow.</li>
           <li><b>Tonight’s light:</b> sunset, civil dusk and dawn and the next sunrise, the moon’s phase and lit fraction at local midnight, and low-light dark: the time with the sun more than 12° below the horizon and the moon down or under a quarter lit. Each time shows the point’s local time, then yours.</li>
           <li><b>A point’s detail:</b> select its name to open its latest METAR and TAF, a deterministic forecast for the next 7 days beside the past 7, today against its 1991–2020 normal and the 1991–2025 records for the date, sun and moon for the week, its elevation and Köppen climate class. The detail forecast is a single best-estimate model run and can differ from the ensemble colours, which stay the product.</li>
+          <li><b>How we know:</b> each day column is headed <span class="rel">Forecast</span>: a chance from the ensemble members, never a report of what happened. “Tonight’s light” is headed <span class="rel">Computed</span>: worked out from the sun’s and moon’s positions, not observed. Hover over a label for its source.</li>
         </ul>
       </div>
     </section>
@@ -209,7 +211,8 @@ INDEX_HTML = """<!doctype html>
       <a href="data/locations.json">Locations (JSON)</a>
       <a href="data/verification.json">Scores (JSON)</a>
       <a href="https://github.com/metacog-osint/vis/tree/main/history" rel="noopener">Observations and scored forecasts</a>
-      <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a></nav>
+      <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a>
+      <a href="https://theintelligence.company/glossary/">Plain-language glossary</a></nav>
   </footer>
 
   <script src="tic-time.js"></script>
@@ -536,6 +539,9 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
 .skip { position: absolute; left: -9999px; top: 8px; z-index: 100; background: var(--card); color: var(--accent); padding: 6px 10px; border: 1px solid var(--rule); border-radius: 4px; }
 .skip:focus { left: 8px; }
 .noscript { margin: 16px 0 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--card); }
+/* Plain reliability label (Forecast, Computed, Measured); the hover text gives the source. */
+.rel { display: inline-block; font-size: 11px; font-weight: 500; line-height: 1.4; padding: 0 6px; border-radius: 999px;
+  white-space: nowrap; border: 1px solid currentColor; opacity: .8; cursor: help; text-transform: none; letter-spacing: 0; }
 """
 
 VIS_JS = """import { likelihoodLabel } from "./vendor/tic-doctrine.js";
@@ -613,7 +619,7 @@ function dayCell(d, hz) {
 function nightCell(n, tz) {
   const lowH = Math.floor((n.dark_low_light_min || 0) / 60);
   const lowM = (n.dark_low_light_min || 0) % 60;
-  return `<td class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · low-light dark <span class="mono">${lowH}h ${lowM}m</span></div>
+  return `<td class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · <span title="Low-light dark: time with the sun more than 12° below the horizon and the moon down or under a quarter lit">low-light dark</span> <span class="mono">${lowH}h ${lowM}m</span></div>
     <div>Sunset ${timePair(n.sunset_dusk, tz)}</div>
     <div>Civil dusk ${timePair(n.civil_dusk, tz)}</div>
     <div>Civil dawn ${timePair(n.civil_dawn, tz)}</div>
@@ -730,9 +736,16 @@ async function init() {
   const dayHours = doc.zones[0]?.days?.[0]?.hours ?? 24;   // today's column counts only the hours still ahead
   const dayFrom = doc.zones[0]?.days?.[0]?.from;
   const thead = document.getElementById("vis-thead");
+  // How we know each column, from the forecast's own fields: the ensemble members and models used, and its source
+  // line (sun and moon computed). Every day cell is a forecast; tonight's light is computed, never observed.
+  const usedModels = (doc.models || []).filter((m) => m.used !== false).map((m) => (m.id === "ncep_gefs025" ? "NOAA GEFS" : m.id === "ecmwf_ifs025" ? "ECMWF IFS" : m.id));
+  const fcWhy = `Forecast: the share of ${doc.members_used || "the"} ensemble members${usedModels.length ? ` (${usedModels.join(" and ")})` : ""} that reach each threshold. A chance, not a report of what happened.`;
+  const fcTag = `<span class="rel" title="${esc(fcWhy)}">Forecast</span>`;
+  const astro = /computed/i.test(doc.source || "");
+  const lightTag = astro ? ` <span class="rel" title="Computed by Vis from the sun’s and moon’s positions (Meeus’s formulas), checked against the US Naval Observatory. Not observed: cloud can still hide the moon.">Computed</span>` : "";
   thead.innerHTML = `<tr><th scope="col">Zone and forecast point</th>${days
-    .map((d, i) => `<th scope="col">${esc(fmtDay(d))}${i === 0 && dayHours < 24 ? `<span class="station-meta">${esc(`from ${T ? T.format(dayFrom) : dayFrom.replace("T", " ") + " UTC"}`)}</span>` : ""}</th>`)
-    .join("")}<th scope="col">Tonight’s light</th></tr>`;
+    .map((d, i) => `<th scope="col">${esc(fmtDay(d))} ${fcTag}${i === 0 && dayHours < 24 ? `<span class="station-meta">${esc(`from ${T ? T.format(dayFrom) : dayFrom.replace("T", " ") + " UTC"}`)}</span>` : ""}</th>`)
+    .join("")}<th scope="col">Tonight’s light${lightTag}</th></tr>`;
 
   const tbody = document.getElementById("vis-tbody");
   tbody.innerHTML = (doc.zones || [])

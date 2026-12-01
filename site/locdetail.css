@@ -107,3 +107,4 @@
 @media print {
   .loc-dialog { box-shadow: none; }
 }
+.loc-tag.rel { border-style: dashed; font-weight: normal; }
