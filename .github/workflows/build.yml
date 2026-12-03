@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write  # the archive step uploads release assets (monthly release vis-data-YYYY-MM)
+      contents: write  # the history step commits history/log and history/state.json to main
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -64,6 +64,7 @@ jobs:
         run: |
           python tests/test_vis.py
           python tests/test_archive_lanes.py
+          python tests/test_archive_inputs.py
           python tests/test_no_names.py
           python tests/test_store_writes.py
           python tests/test_site_output.py
@@ -75,20 +76,34 @@ jobs:
       - name: Forecast (Open-Meteo ensembles, NOAA GEFS ceiling)
         id: forecast
         run: python tools/forecast.py --days 7
+      # The METAR store (history/metar), the verification stores (history/verify) and the forecasts to resolve live
+      # in the PRIVATE archive (tools/archive_inputs.py): main keeps only the copies it had when the public tree was
+      # capped to what the page reads, and new forecasts are no longer uploaded to public releases. The stores come
+      # from the newest snapshot of the history lane, which must continue every file on main, and the forecasts from
+      # the data lane's snapshots of the last 14 days. A failure here skips verification (the page shows this build
+      # without the "Measured skill" card), keeps the stores out of the archive's history lane this run, and turns
+      # the run red at the private archive step, after the live site is updated.
+      - name: Verification inputs from the private archive (stores and forecasts)
+        id: stores
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.TIC_ARCHIVE_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::secret TIC_ARCHIVE_TOKEN is not set, so the verification stores cannot be restored"; exit 1
+          fi
+          python tools/archive_inputs.py stores --history history
+          python tools/archive_inputs.py forecasts --dest "$RUNNER_TEMP/forecasts" --days 14
       # Plan step W3 (ideas#246): store METARs append-only, resolve every archived forecast whose UTC day has ended,
       # and score them; the page's "Measured skill" card reads out/verification.json. A failure here leaves the card
-      # out of this build and never blocks the deploy. history/metar and history/verify are committed below.
+      # out of this build and never blocks the deploy. The stores go to the archive's history lane below.
       - name: Verification (METARs, resolve, score)
+        if: steps.stores.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Each store separately, so one that is missing never leaves the other to be rebuilt from scratch.
-          git fetch -q --depth=1 origin main
-          for d in history/metar history/verify; do
-            git checkout -q FETCH_HEAD -- "$d" 2>/dev/null || echo "No $d on main yet"
-          done
           python tools/metar.py --hours 200 || echo "::warning::METAR fetch failed; scoring uses the stored reports"
-          mkdir -p "$RUNNER_TEMP/forecasts"
+          # Forecasts built before the archive's data lane began (27 Nov 2026) are in the public releases, which stay.
           for t in $(gh release list --limit 4 --json tagName --jq '.[].tagName' | grep '^vis-data-' || true); do
             gh release download "$t" -p '*.forecast.gen-*.json.gz' -D "$RUNNER_TEMP/forecasts" --skip-existing \
               || echo "::warning::could not download $t"
@@ -170,44 +185,28 @@ jobs:
           stamp="history: $(date -u +%Y-%m-%dT%H:%MZ)"
           for i in 1 2 3; do
             git fetch -q --depth=1 origin main && git reset -q --mixed FETCH_HEAD || { sleep $((i * 15)); continue; }
-            git add history
+            # Only the kit's history log and state: the METAR and verification stores live in the private archive.
+            git add history/log history/state.json
             git diff --cached --quiet -- history && { echo "history: nothing new"; exit 0; }
             git commit -q -m "$stamp" && git push -q origin HEAD:main && exit 0
             echo "::warning::history push attempt $i failed"
             sleep $((i * 15))
           done
           echo "::warning::history not committed this run; the next run logs these changes again from the last state"
-      # Retention (18 Nov 2026): keep every build's forecast.json (gzipped) in a monthly release. It runs after the
-      # deploy, so a failure here never blocks the live site, but it fails the run loudly. Asset names are unique per
-      # build (newest model run + build time); no --clobber. The feed is derived from forecast.json, so not archived.
-      - name: Archive forecast.json and locations.json to release vis-data-YYYY-MM
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          extra=""; [ -f out/locations.json ] && extra="--extra out/locations.json"
-          python tools/archive.py prepare out/forecast.json archive $extra > "$RUNNER_TEMP/archive.env"
-          cat "$RUNNER_TEMP/archive.env"
-          set -a; . "$RUNNER_TEMP/archive.env"; set +a
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" \
-            --notes "Per-build archive of Vis forecast.json (gzip). Forecasts from Open-Meteo, CC BY 4.0. Asset name: newest model run (UTC) then build time."
-          gh release upload "$tag" "$path"
-          echo "Archived $name to $tag"
-          if [ -n "${extra_path:-}" ]; then gh release upload "$tag" "$extra_path"; echo "Archived $extra_name to $tag"; fi
       # Private archive: what this public repository keeps only for a while, replaces or may stop publishing also goes
       # to the PRIVATE repo metacog-osint/tic-archive, one lane each (tools/tic_archive.py, release vis-<lane>-YYYY-MM;
       # a snapshot per run, only changed files uploaded, nothing replaced or deleted):
-      #   history  history/ as this run left it: the kit's history log and state.json, the METAR store and the
-      #            verification stores. Committed to main too. Only when the History step ran, so a run that stopped
-      #            earlier never archives an older checkout's history/ as the newest snapshot.
-      #   data     this build's forecast.json and locations.json, gzipped by tools/archive.py with the same command as
-      #            the step above on the same runner, so the names and bytes are those of the assets on release
-      #            vis-data-YYYY-MM. Packed again here rather than taken from that step, so a build whose deploy
-      #            failed is kept as well. Only when the forecast step wrote a forecast.
+      #   history  history/ as this run left it: the kit's history log and state.json (also committed to main), the
+      #            METAR store and the verification stores (kept only here; the next build restores them from this
+      #            snapshot). Only when the History step ran and the stores were restored, so a run that stopped
+      #            earlier, or kept main's older stores, never archives them as the newest snapshot.
+      #   data     this build's forecast.json and locations.json, gzipped by tools/archive.py (the names and bytes the
+      #            monthly vis-data-YYYY-MM releases used until the cap; those releases stay as they are). The next
+      #            builds' verification reads them from here. Only when the forecast step wrote a forecast.
       #   site     site/ as deployed: the page, feed.geojson, ended.geojson, forecast.json, the location files and
       #            verification.json, each replaced by the next deploy. Only when wrangler deployed it (the deploy
       #            step's output deployed=true), not when that step skipped the deploy for want of Cloudflare secrets.
-      # These files are all public already, so nothing is redacted and the archived bytes match the public copy.
+      # Nothing here is secret (the stores are METAR reports and Vis's own scores), so nothing is redacted.
       # Each lane is tried even if another failed; a missing token or any failed lane turns the run red after the live
       # site is updated. Token: TIC_ARCHIVE_TOKEN, contents:write on tic-archive only.
       - name: Private archive (history, forecasts and site, to tic-archive)
@@ -216,14 +215,18 @@ jobs:
           GH_TOKEN: ${{ secrets.TIC_ARCHIVE_TOKEN }}
           FORECAST: ${{ steps.forecast.outcome }}
           HISTORY: ${{ steps.history.outcome }}
+          STORES: ${{ steps.stores.outcome }}
           DEPLOYED: ${{ steps.deploy.outputs.deployed }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::error::secret TIC_ARCHIVE_TOKEN is not set, so history/, this build's forecast and site/ did not reach the private archive"; exit 1
           fi
           failed=0
-          if [ "$HISTORY" = "success" ]; then
+          if [ "$HISTORY" = "success" ] && [ "$STORES" = "success" ]; then
             python tools/tic_archive.py put --program vis --lane history --src history || failed=1
+          elif [ "$STORES" != "success" ]; then
+            echo "::error::history: the stores were not restored from the archive this run, so history/ was not archived"
+            failed=1
           else
             echo "history: the History step did not run, so history/ was not archived"
           fi
