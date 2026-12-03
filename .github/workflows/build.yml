@@ -116,7 +116,7 @@ jobs:
           git fetch -q --depth=1 origin main && git checkout -q FETCH_HEAD -- history/log history/state.json 2>/dev/null \
             || echo "No history/ on main yet"
           python doctrine/kit/tic.py history site/data/feed.geojson --dir history --ended site/data/ended.geojson \
-            --fill-last-change || echo "::warning::history step failed; this run is missing from history/"
+            --fill-last-change --log-edits || echo "::warning::history step failed; this run is missing from history/"
       # The three weather map steps never stop the deploy: each has its own time limit and continue-on-error, and a
       # failed step leaves its layers out (the page hides a layer whose file is missing). Socket reads time out after
       # 15 to 20 s and a host that times out is not asked again, so a hung NOAA server costs about a minute in all.
