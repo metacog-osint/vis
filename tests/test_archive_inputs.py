@@ -94,7 +94,18 @@ class TestStores(unittest.TestCase):
         self.assert_refused()
 
     def test_snapshot_that_lost_lines_is_refused(self):
+        write(self.hist / "metar/2026/11/01.jsonl", "a\nb\nc\nd\n")
+        self.assert_refused()
+
+    def test_verify_on_main_ahead_of_the_snapshot_is_kept(self):
+        """A build committed history/verify to main but its archive upload failed: main's longer copy stays."""
         write(self.hist / "verify/pairs.jsonl", "p1\np2\np3\n")
+        self.assertEqual(self.run_stores(), {"metar": 2, "verify": 2})
+        self.assertEqual((self.hist / "verify/pairs.jsonl").read_text(encoding="utf-8"), "p1\np2\np3\n")
+        self.assertEqual((self.hist / "metar/2026/11/02.jsonl").read_text(encoding="utf-8"), "d\n")
+
+    def test_verify_on_main_that_differs_is_refused(self):
+        write(self.hist / "verify/pairs.jsonl", "pX\n")
         self.assert_refused()
 
     def test_snapshot_that_changed_a_line_is_refused(self):

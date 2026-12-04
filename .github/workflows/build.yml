@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write  # the history step commits history/log and history/state.json to main
+      contents: write  # the history step commits history/log, history/state.json and history/verify to main
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -77,8 +77,9 @@ jobs:
         id: forecast
         run: python tools/forecast.py --days 7
       # The METAR store (history/metar), the verification stores (history/verify) and the forecasts to resolve live
-      # in the PRIVATE archive (tools/archive_inputs.py): main keeps only the copies it had when the public tree was
-      # capped to what the page reads, and new forecasts are no longer uploaded to public releases. The stores come
+      # in the PRIVATE archive (tools/archive_inputs.py): main keeps only the METAR copies it had when the public tree
+      # was capped to what the page reads (history/verify is still committed below), and new forecasts are no longer
+      # uploaded to public releases. The stores come
       # from the newest snapshot of the history lane, which must continue every file on main, and the forecasts from
       # the data lane's snapshots of the last 14 days. A failure here skips verification (the page shows this build
       # without the "Measured skill" card), keeps the stores out of the archive's history lane this run, and turns
@@ -185,8 +186,9 @@ jobs:
           stamp="history: $(date -u +%Y-%m-%dT%H:%MZ)"
           for i in 1 2 3; do
             git fetch -q --depth=1 origin main && git reset -q --mixed FETCH_HEAD || { sleep $((i * 15)); continue; }
-            # Only the kit's history log and state: the METAR and verification stores live in the private archive.
-            git add history/log history/state.json
+            # The kit's history log and state, and the verification stores (other programs read pairs.jsonl and
+            # observed.jsonl on main). The METAR store lives in the private archive only.
+            git add history/log history/state.json history/verify
             git diff --cached --quiet -- history && { echo "history: nothing new"; exit 0; }
             git commit -q -m "$stamp" && git push -q origin HEAD:main && exit 0
             echo "::warning::history push attempt $i failed"
@@ -196,10 +198,11 @@ jobs:
       # Private archive: what this public repository keeps only for a while, replaces or may stop publishing also goes
       # to the PRIVATE repo metacog-osint/tic-archive, one lane each (tools/tic_archive.py, release vis-<lane>-YYYY-MM;
       # a snapshot per run, only changed files uploaded, nothing replaced or deleted):
-      #   history  history/ as this run left it: the kit's history log and state.json (also committed to main), the
-      #            METAR store and the verification stores (kept only here; the next build restores them from this
-      #            snapshot). Only when the History step ran and the stores were restored, so a run that stopped
-      #            earlier, or kept main's older stores, never archives them as the newest snapshot.
+      #   history  history/ as this run left it: the kit's history log and state.json and the verification stores
+      #            (also committed to main), and the METAR store (kept only here); the next build restores the
+      #            stores from this snapshot, keeping a history/verify file on main that is ahead of it. Only when the
+      #            History step ran and the stores were restored, so a run that stopped earlier, or kept main's older
+      #            stores, never archives them as the newest snapshot.
       #   data     this build's forecast.json and locations.json, gzipped by tools/archive.py (the names and bytes the
       #            monthly vis-data-YYYY-MM releases used until the cap; those releases stay as they are). The next
       #            builds' verification reads them from here. Only when the forecast step wrote a forecast.

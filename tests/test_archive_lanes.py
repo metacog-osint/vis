@@ -332,7 +332,7 @@ class TestWorkflowLanes(unittest.TestCase):
         self.assertIn('extra=""; [ -f out/locations.json ] && extra="--extra out/locations.json"', STEPS[PRIVATE_STEP])
 
     def test_the_folders_the_lanes_read_are_the_ones_the_workflow_writes(self):
-        self.assertIn("git add history/log history/state.json\n", STEPS["Commit history/"])
+        self.assertIn("git add history/log history/state.json history/verify\n", STEPS["Commit history/"])
         self.assertIn("pages deploy site --project-name vis", flat(STEPS["Deploy site/ to Cloudflare Pages"]))
         self.assertIn("--dir history --ended site/data/ended.geojson", flat(step("History")))
 
