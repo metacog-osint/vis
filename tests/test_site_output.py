@@ -187,8 +187,15 @@ class BuiltSiteTests(unittest.TestCase):
                 self.assertTrue((js.parent / ref).resolve().is_file(), f"{js.name}: {ref}")
 
     def test_kit_linter_passes_the_built_feed(self):
-        r = subprocess.run([sys.executable, str(ROOT / "doctrine" / "kit" / "tic.py"), "lint",
-                            str(self.site / "data" / "feed.geojson")], cwd=ROOT, capture_output=True, text=True,
+        # As in build.yml: the kit's history step fills last_change (required at contract revision 2.2) before the
+        # lint, here into a copy of the feed with an empty history/ of its own.
+        tic = str(ROOT / "doctrine" / "kit" / "tic.py")
+        feed = self.dir / "feed-filled.geojson"
+        feed.write_bytes((self.site / "data" / "feed.geojson").read_bytes())
+        h = subprocess.run([sys.executable, tic, "history", str(feed), "--dir", str(self.dir / "history"),
+                            "--fill-last-change"], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(h.returncode, 0, h.stdout[-2000:] + h.stderr[-2000:])
+        r = subprocess.run([sys.executable, tic, "lint", str(feed)], cwd=ROOT, capture_output=True, text=True,
                            timeout=120)
         self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
 

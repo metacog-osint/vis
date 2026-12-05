@@ -28,7 +28,7 @@ SITE = "https://vis.theintelligence.company"
 METHOD = "vis-ensemble-1.1"
 LANGUAGE_KEY = "https://github.com/metacog-osint/tic-doctrine/blob/main/docs/language-key.md"
 DOCTRINE = ROOT / "doctrine"
-CONTRACT_REV = "2.1"  # feed contract revision 2.1; last_change is filled by the kit's history step
+CONTRACT_REV = "2.2"  # feed contract revision 2.2; last_change is filled by the kit's history step
 
 SRC_GEFS = {
     "id": "open-meteo-gefs",
