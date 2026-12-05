@@ -103,7 +103,7 @@ class VisTests(unittest.TestCase):
         z0 = fc["features"][1]["properties"]
         self.assertEqual((z0["kind"], z0["tier"], z0["confidence"]), ("forecast", "warning", "moderate"))
         # Contract 2.1: the subject carries no date, so the same zone on another day is the same subject.
-        self.assertEqual((fc["contract_rev"], fc["kit"]), ("2.1", feed_v2.KIT_VERSION))
+        self.assertEqual((fc["contract_rev"], fc["kit"]), ("2.2", feed_v2.KIT_VERSION))
         self.assertEqual(z0["subject_id"], f"vis:zone:{zones[0]['id']}")
         self.assertNotIn("2026", z0["subject_id"])
         self.assertEqual(fc["features"][0]["properties"]["subject_id"], "vis:summary:daily")
