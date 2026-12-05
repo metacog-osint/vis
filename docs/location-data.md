@@ -12,7 +12,7 @@ kept.* Times are UTC throughout, written `YYYY-MM-DDTHH:MMZ` or with seconds; lo
 | `https://vis.theintelligence.company/data/locations/<id>.json` | one point in full (about 40 KB) | `vis-location/1` |
 | `https://vis.theintelligence.company/#loc-<id>` | the page with that point's pop-up open | |
 | `feed.geojson`, each point item's `measures` | the few fields COP shows, and links to the two above | feed contract v2 |
-| release `vis-data-YYYY-MM`, `<run>.locations.gen-<build>.json.gz` | every build's full location file, never overwritten | `vis-locations/1` |
+| release `vis-data-YYYY-MM`, `<run>.locations.gen-<build>.json.gz` | every build's full location file, never overwritten, until December 2026; later builds' files are kept in TIC's private archive | `vis-locations/1` |
 | release `vis-climate`, `climate.json` | the climate cache (normals, records, Köppen), the live copy | `vis-climate/1` |
 | release `vis-climate`, `climate.<YYYYMMDDTHHMMZ>.json` | a dated copy of each upload, never overwritten | `vis-climate/1` |
 

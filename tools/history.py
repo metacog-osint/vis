@@ -4,9 +4,11 @@
     python tools/history.py build --releases [--repo metacog-osint/vis]    # download from the monthly releases
     python tools/history.py stats [--db out/history.sqlite]
 
-Every build since 18 Nov 2026 uploads its forecast.json (gzip) to the monthly release vis-data-YYYY-MM, and from the
-location pop-up on, its locations.json beside it (tools/archive.py). METARs come from tools/metar.py's append-only
-store in the repository (history/metar), the same reports the forecast scores use; every `build` reads it again.
+Builds from 18 Nov 2026 until December 2026 uploaded their forecast.json (gzip) to the monthly release
+vis-data-YYYY-MM, and from the location pop-up on, their locations.json beside it (tools/archive.py); later builds'
+files are in TIC's private archive only (`tools/archive_inputs.py forecasts --dest DIR`, then `build --from DIR`).
+METARs come from tools/metar.py's append-only store (history/metar; the build restores it from the private archive),
+the same reports the forecast scores use; every `build` reads it again.
 Those are the record: nothing in them is overwritten, so this database is a cache that can be thrown away and
 rebuilt, and loading the same asset or report twice changes nothing.
 
