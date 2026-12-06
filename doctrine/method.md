@@ -141,3 +141,8 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   visibility (3 km) was observed 39 times, all at Srinagar (VISR), on days the forecast gave almost no chance, while
   none of the 20 forecasts at "Likely" or above verified. That is one station and one week, too small to read, but
   it agrees with the known weakness of GEFS's diagnosed visibility.
+- **Visibility on trial (6 Dec 2026):** from 19 Nov to 5 Dec visibility scored below the base rate (Brier skill
+  -0.145 below 3 km, -0.21 below 1 km), missing fog and smog at Islamabad, Incheon and Kigali. It is now marked
+  trial and shown at most Yellow, like the ceiling trial; its probabilities are still stored and scored. Why it
+  misses and what could fix it: `research/visibility-fog.md`. Rows whose station has not reported since the
+  given month say "Not scored" (`no_metar_since` in `config/points.json`, checked 6 Dec 2026).

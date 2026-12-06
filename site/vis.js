@@ -141,7 +141,8 @@ function rowHead(z) {
   const btn = `<button type="button" class="loc-open" data-loc="${esc(z.id)}" title="Forecast, charts and climate for ${esc(z.station)}">${esc(z.station)} · ${esc(z.icao)}</button>`;
   const short = reachShort(REACH[z.id]);
   const mark = short ? `<span class="cig-reach" title="${esc(reachLong(REACH[z.id]))}">${esc(short)}</span>` : "";
-  const meta = `${btn} <span class="mono">(${z.lat.toFixed(2)}, ${z.lon.toFixed(2)})</span>${mark}`;
+  const nm = z.no_metar_since ? `<span class="no-metar" title="No METAR from this station since ${esc(z.no_metar_since)}, so its forecasts cannot be checked">Not scored: no report since ${esc(z.no_metar_since)}</span>` : "";
+  const meta = `${btn} <span class="mono">(${z.lat.toFixed(2)}, ${z.lon.toFixed(2)})</span>${mark}${nm}`;
   if (z.role === "alternate") {
     return `<th scope="row" class="alt-head"><span class="sr">${esc(z.name)}, </span>Alternate point<span class="station-meta">${meta}</span></th>`;
   }

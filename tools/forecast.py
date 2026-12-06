@@ -79,10 +79,14 @@ HAZARDS = [
             "is also near saturation. Heights are above the model's ground, and a point whose model ground is more "
             "than 100 m from the station's height is left out. On trial, shown at most Yellow, and scored against "
             "METAR ceilings. This is not the METAR ceiling (the lowest layer covering more than half the sky)"},
-    {"id": "vis", "name": "Poor visibility", "var": "visibility", "agg": "min", "dir": "below", "min_steps": 2,
-     "amber": 3000.0, "red": 1000.0, "unit": "m",
+    # On trial from 6 Dec 2026, capped at Yellow: scored against METARs from 19 Nov to 5 Dec it did worse than always
+    # forecasting the base rate (data/verification.json, Brier skill below zero at both thresholds), missing fog and
+    # smog that GEFS's visibility does not resolve (research/visibility-fog.md). Probabilities are still scored.
+    {"id": "vis", "name": "Poor visibility (trial)", "var": "visibility", "agg": "min", "dir": "below", "min_steps": 2,
+     "amber": 3000.0, "red": 1000.0, "unit": "m", "max_colour": "yellow", "trial": True,
      "why": "Surface visibility < 3 km (amber) or < 1 km (red) on two consecutive 3-hourly steps (fog, mist, dust, "
-            "smoke); GEFS members"},
+            "smoke); GEFS members. On trial, shown at most Yellow: checked against METARs it currently scores below "
+            "always forecasting the base rate (see Measured skill), and it misses much radiation fog and smog"},
     {"id": "rain", "name": "Heavy rain", "var": "precipitation", "agg": "sum", "dir": "above", "min_hours": 1,
      "amber": 25.0, "red": 60.0, "unit": "mm/24h",
      "why": "24-hour rainfall total; flash flooding, unpaved road softening and river-crossing degradation"},
@@ -248,6 +252,7 @@ def expand_points(zones):
                 "id": f"{z['id']}-{a['icao']}", "zone_id": z["id"], "role": "alternate", "name": z["name"],
                 "warning_problem_id": z.get("warning_problem_id"), "station": a["station"], "icao": a["icao"],
                 "lat": a["lat"], "lon": a["lon"], "cell": a.get("cell"), "tz": a.get("tz"),
+                "no_metar_since": a.get("no_metar_since"),
                 "countries": [a["country"]] if a.get("country") else list(z.get("countries", [])),
             })
     return rows
@@ -437,6 +442,8 @@ def build_forecast_doc(zones, by_model, days=7, generated_at=None, runs=None, gr
             "station": z.get("station", z["name"]), "icao": z.get("icao", "ZZZZ"),
             "countries": z.get("countries", []),
             "lat": z["lat"], "lon": z["lon"], "tz": z.get("tz"),
+            # The station's last METAR, for a point no report can score (config/points.json, checked 6 Dec 2026).
+            "no_metar_since": z.get("no_metar_since"),
             "grid": (grids[i] if grids else None),
             "days": z_days,
         })

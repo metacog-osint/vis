@@ -138,7 +138,7 @@ INDEX_HTML = """<!doctype html>
         <ul class="thresh-list">
           <li><b>Reference points:</b> each zone is forecast at a named airfield or port (its ICAO code is shown), not at the zone’s geographic centre, which can sit on a mountain range or in empty desert. Most zones also have an alternate airfield or port, forecast as a row of its own. The codes also let each forecast be checked against the station’s METAR reports (see “Measured skill” below).</li>
           <li><b>Likelihood and colour:</b> a percentage is the share of ensemble members that reach a threshold, each model weighted equally (its own share is shown beside it), given with its ICD 203 term. Most hazards use both models; visibility uses GEFS’s 31 and low cloud ECMWF’s 51, because each model publishes only one of them. The low ceiling trial uses GEFS’s 31, read from NOAA’s own files on AWS Open Data, since neither ensemble on Open-Meteo carries cloud base. Colours follow the UK Met Office likelihood-by-impact matrix.</li>
-          <li><b>What sets a cell’s colour:</b> each hazard has an amber and a more severe red threshold, and the colour comes from the chance of reaching either one. Yellow: at least 20% for the amber threshold, or at least 5% for the red one. Amber: at least 45% for amber, or 20% for red. Red: at least 45% for red. A severe outcome therefore colours a cell at a low chance, and the line names the threshold behind the colour. Example: “Low cloud cover ≥ 95 %: Very unlikely · 6% (severe threshold)” is Yellow, because 6% is above the 5% needed for the severe threshold. The day’s colour is its worst hazard. Low cloud cover, and the low ceiling while it is on trial, never go above Yellow.</li>
+          <li><b>What sets a cell’s colour:</b> each hazard has an amber and a more severe red threshold, and the colour comes from the chance of reaching either one. Yellow: at least 20% for the amber threshold, or at least 5% for the red one. Amber: at least 45% for amber, or 20% for red. Red: at least 45% for red. A severe outcome therefore colours a cell at a low chance, and the line names the threshold behind the colour. Example: “Low cloud cover ≥ 95 %: Very unlikely · 6% (severe threshold)” is Yellow, because 6% is above the 5% needed for the severe threshold. The day’s colour is its worst hazard. Low cloud cover, and visibility and the low ceiling while they are on trial, never go above Yellow.</li>
           <li><b>Tonight’s light:</b> sunset, civil dusk and dawn and the next sunrise, the moon’s phase and lit fraction at local midnight, and low-light dark: the time with the sun more than 12° below the horizon and the moon down or under a quarter lit. Each time shows the point’s local time, then yours.</li>
           <li><b>A point’s detail:</b> select its name to open its latest METAR and TAF, a deterministic forecast for the next 7 days beside the past 7, today against its 1991–2020 normal and the 1991–2025 records for the date, sun and moon for the week, its elevation and Köppen climate class. The detail forecast is a single best-estimate model run and can differ from the ensemble colours, which stay the product.</li>
         </ul>
@@ -421,6 +421,8 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
 .cig-reach { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 11px;
   color: var(--ink); text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
 .reach-head { display: block; margin: 6px 0 2px; }
+.no-metar { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 11px;
+  color: var(--muted); cursor: help; }
 .reach-list { margin: 2px 0 0; padding-left: 18px; }
 .reach-list li { margin-bottom: 3px; }
 .site-foot {
@@ -681,7 +683,8 @@ function rowHead(z) {
   const btn = `<button type="button" class="loc-open" data-loc="${esc(z.id)}" title="Forecast, charts and climate for ${esc(z.station)}">${esc(z.station)} · ${esc(z.icao)}</button>`;
   const short = reachShort(REACH[z.id]);
   const mark = short ? `<span class="cig-reach" title="${esc(reachLong(REACH[z.id]))}">${esc(short)}</span>` : "";
-  const meta = `${btn} <span class="mono">(${z.lat.toFixed(2)}, ${z.lon.toFixed(2)})</span>${mark}`;
+  const nm = z.no_metar_since ? `<span class="no-metar" title="No METAR from this station since ${esc(z.no_metar_since)}, so its forecasts cannot be checked">Not scored: no report since ${esc(z.no_metar_since)}</span>` : "";
+  const meta = `${btn} <span class="mono">(${z.lat.toFixed(2)}, ${z.lon.toFixed(2)})</span>${mark}${nm}`;
   if (z.role === "alternate") {
     return `<th scope="row" class="alt-head"><span class="sr">${esc(z.name)}, </span>Alternate point<span class="station-meta">${meta}</span></th>`;
   }
@@ -818,7 +821,7 @@ HEADERS = """/*
 """
 
 
-HAZ_NAMES = {"wind": "Strong wind (gusts)", "vis": "Poor visibility", "heat": "Extreme heat", "cold": "Extreme cold",
+HAZ_NAMES = {"wind": "Strong wind (gusts)", "vis": "Poor visibility (trial)", "heat": "Extreme heat", "cold": "Extreme cold",
              "ceiling": "Low ceiling (trial)"}
 # How the "About and limits" list names each hazard tools/verify.py scores (verify.SCORED).
 CHECKED_NAMES = {"wind": "wind", "vis": "visibility", "heat": "heat", "cold": "cold",
