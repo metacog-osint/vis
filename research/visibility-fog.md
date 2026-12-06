@@ -101,3 +101,39 @@ skill is the forecast's resolution, the most a recalibration could reach on this
 
 **Still open.** Aerosol (CAMS PM2.5 and aerosol optical depth) for the smog cases, and a station-climatology or
 persistence baseline for the two points that carry most events, are the remaining candidates.
+
+## Baselines and CAMS aerosol (6 Dec 2026)
+
+Script and numbers: `research/visibility-fog/baselines.py` (`fetch`, then `score`), `baselines.json`, `cams.json`.
+Same 273 point-days as the fog-rule backtest. The current field here is Vis's lead-1 GEFS probability averaged over
+the stored lead-1 forecasts for each point-day, so every row is scored on the same days. CAMS comes from Open-Meteo's
+air-quality API (CAMS global, CC BY 4.0), whose past days are CAMS's own short-range forecasts stitched together:
+near lead 0, kinder than the lead 1 the other rows use.
+
+| Forecast (below 3 km, 34 events) | Brier skill | Hits / false alarms / misses at p >= 0.5 |
+|---|---|---|
+| Current GEFS visibility, lead 1 | -0.148 | 2 / 3 / 32 |
+| Persistence, outcome two days earlier | +0.555 | 23 / 4 / 8 |
+| Station climatology, other days of the sample | +0.654 | 27 / 5 / 6 |
+| CAMS PM2.5 >= 55 ug/m3 on two consecutive 3-hourly steps | +0.496 | 25 / 6 / 9 |
+| CAMS PM2.5 >= 75 ug/m3, same | +0.496 | 21 / 2 / 13 |
+| CAMS aerosol optical depth >= 0.4, same | -0.041 | 10 / 7 / 24 |
+
+Below 1 km (7 events) only persistence scores above zero (+0.32 two days back); every CAMS threshold is below zero.
+
+**What it says.**
+- The pooled skill is carried by two points. Srinagar (VISR) was below 3 km on all 16 scorable days and the current
+  field's mean probability there was low (Brier 0.87 at that point alone); Islamabad (OPIS) was below 3 km on 11 of 16.
+  A pooled base rate cannot know that, so anything that knows the station, climatology or persistence, wins easily.
+  This is a Srinagar and Islamabad winter-haze result, not a general visibility forecast.
+- On the other 16 points (241 point-days, 7 events) nothing scores above zero: current -0.36, CAMS PM2.5 >= 75 -0.03.
+- Within Islamabad, CAMS separates the days: PM2.5 >= 100 ug/m3 on two consecutive steps flagged 9 of the 11 events
+  with no false alarm (5 clear days unflagged). At Srinagar every day was an event, so there is nothing to separate.
+- So aerosol is the missing ingredient for the smog points, as suspected above. The sample is 16 days at one
+  discriminating station, CAMS is one deterministic model, and its past days are near lead 0, so it is not built yet.
+
+**Candidate design for a later build (not adopted).** A "haze" term beside the GEFS visibility probability: when CAMS
+PM2.5 is at or over about 75 to 100 ug/m3 on two consecutive steps, raise the visibility probability to the rate
+observed on such days, recalibrated from the store. CAMS is one model, so under method 1.1 it could not make a COP
+warning by itself, and it would stay behind the Yellow trial cap until it scores above zero at lead 1 on a larger
+sample, including points outside South Asia.
