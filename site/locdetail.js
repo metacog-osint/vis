@@ -18,7 +18,7 @@ const WMO = {
   82: "Violent showers", 85: "Snow showers", 86: "Heavy snow showers", 95: "Thunderstorm",
   96: "Thunderstorm, hail", 99: "Thunderstorm, heavy hail",
 };
-const HAZ_NAMES = { wind: "Strong wind", lowcloud: "Low cloud cover", vis: "Poor visibility", rain: "Heavy rain",
+const HAZ_NAMES = { wind: "Strong wind", lowcloud: "Low cloud cover", vis: "Poor visibility (trial)", rain: "Heavy rain",
   snow: "Heavy snow", icing: "Freezing rain / icing", heat: "Extreme heat", cold: "Extreme cold" };
 const RANK = { green: 0, yellow: 1, amber: 2, red: 3 };
 const MONTHS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];

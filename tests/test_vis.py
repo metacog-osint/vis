@@ -1653,5 +1653,26 @@ class PopupPageTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class VisibilityTrial(unittest.TestCase):
+    """Visibility on trial (6 Dec 2026): capped at Yellow, and points no METAR can score say so."""
+
+    def test_visibility_is_a_trial_capped_at_yellow(self):
+        h = next(x for x in forecast.HAZARDS if x["id"] == "vis")
+        self.assertTrue(h.get("trial"))
+        self.assertEqual(h.get("max_colour"), "yellow")
+        self.assertIn("(trial)", h["name"])
+
+    def test_points_without_metars_carry_the_month_through(self):
+        cfg = json.loads((ROOT / "config" / "points.json").read_text(encoding="utf-8"))
+        rows = {r["icao"]: r for r in forecast.expand_points(cfg["zones"])}
+        self.assertEqual(rows["UKBB"].get("no_metar_since"), "Feb 2022")   # a reference point
+        self.assertEqual(rows["UKOO"].get("no_metar_since"), "Feb 2022")   # an alternate
+        self.assertIsNone(rows["VISR"].get("no_metar_since"))
+        self.assertEqual(sum(1 for r in rows.values() if r.get("no_metar_since")), 11)
+
+    def test_row_head_says_not_scored(self):
+        self.assertIn("Not scored: no report since", build_site.VIS_JS)
+
+
 if __name__ == "__main__":
     unittest.main()
