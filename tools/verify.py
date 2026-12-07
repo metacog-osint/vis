@@ -3,8 +3,10 @@
     python tools/verify.py resolve --forecasts DIR [--metar history/metar] [--dir history/verify]
     python tools/verify.py score [--dir history/verify] [--out out/verification.json]
 
-Input forecasts are the per-build `*.forecast.gen-*.json.gz` assets of the `vis-data-YYYY-MM` releases (kept since
-19 Nov 2026; nothing earlier was stored). Observations come from `tools/metar.py`'s append-only store.
+Input forecasts are the per-build `*.forecast.gen-*.json.gz` files: in the public `vis-data-YYYY-MM` releases from
+19 Nov 2026 (nothing earlier was stored) until the public tree was capped in December 2026, and in the private
+archive's data lane from 27 Nov 2026 (`tools/archive_inputs.py forecasts`). Observations come from `tools/metar.py`'s
+append-only store, which the build restores from the private archive (`tools/archive_inputs.py stores`).
 
 What METARs can resolve, and how (method `vis-verify/1`):
 - wind (gusts), vis (visibility), heat and cold (2 m temperature). Each of the model's 3-hourly steps (00, 03 ... 21

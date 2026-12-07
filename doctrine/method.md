@@ -112,7 +112,8 @@ Sun and moon positions are computed deterministically from Meeus (*Astronomical 
 
 ## Verification (plan step W3, method `vis-verify/1`, 24 Nov 2026)
 
-Every archived forecast (release `vis-data-YYYY-MM`, kept since 19 Nov 2026; nothing earlier was stored) is checked
+Every archived forecast (kept since 19 Nov 2026, nothing earlier was stored: in the public releases `vis-data-YYYY-MM`
+until December 2026, then in TIC's private archive) is checked
 against the station's METARs once its UTC day has ended plus 6 hours (`tools/verify.py`).
 
 - **Observations:** `tools/metar.py` stores every report from the NOAA Aviation Weather Center data API (US public

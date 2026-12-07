@@ -4,8 +4,8 @@ file that a later run removes or replaces stays restorable from the snapshot tha
 
 The test makes a real offline run in a temporary folder: a history/ left by an earlier offline run (see
 fixture_history), a forecast built from synthetic ensemble members and written as tools/forecast.py writes it, the
-verification score, the location detail (network replaced by a stand-in), the site build, the kit's history log and
-the public release step's tools/archive.py call, each as build.yml gives it. It then runs the private archive step's
+verification score, the location detail (network replaced by a stand-in), the site build and the kit's history
+log, each as build.yml gives it. It then runs the private archive step's
 own commands, read from build.yml, against a local DirStore. Nothing reaches GitHub: GhStore is replaced by the
 DirStore, and any subprocess call during an archive command fails the test.
 
@@ -49,8 +49,8 @@ WF = WF_PATH.read_text(encoding="utf-8")
 TESTS_WF = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
 PROGRAM = "vis"
 PRIVATE_STEP = "Private archive (history, forecasts and site, to tic-archive)"
-PUBLIC_STEP = "Archive forecast.json and locations.json to release vis-data-YYYY-MM"
-RUN_OUTPUTS = ("out", "archive", "history", "site")   # what a run writes beside the tracked code
+VERIFY_STEP = "Verification (METARs, resolve, score)"
+RUN_OUTPUTS = ("out", "history", "site")   # what a run writes beside the tracked code
 RUN_INPUTS = ("tools", "doctrine", "config")          # tracked code the offline run is given
 FIRST, SECOND = "20261127T080000Z", "20261127T200000Z"
 BUILD_0 = "2026-10-30T20:25:00Z"   # the earlier run that leaves the fixture history (a UTC day before BUILD_1)
@@ -142,10 +142,16 @@ def run_archive(argv: list[str], cwd: Path, store: Path, stamp: str = FIRST) -> 
         return in_dir(cwd, ta.main, argv)
 
 
-def private_step(root: Path, store: Path, stamp: str, runner_temp: Path) -> dict[str, int]:
-    """The private archive step's commands in order: the data lane packs with tools/archive.py first."""
+def pack(root: Path, runner_temp: Path) -> Path:
+    """The private archive step's tools/archive.py call: this build's files, gzipped, in $RUNNER_TEMP/vis-data."""
     (prep,) = script_calls(STEPS[PRIVATE_STEP], "archive.py", "prepare")
     in_dir(root, archive.main, expand(prep, runner_temp, root))
+    return runner_temp / "vis-data"
+
+
+def private_step(root: Path, store: Path, stamp: str, runner_temp: Path) -> dict[str, int]:
+    """The private archive step's commands in order: the data lane packs with tools/archive.py first."""
+    pack(root, runner_temp)
     return {arg(c, "--lane")[0]: run_archive(expand(c, runner_temp, root), root, store, stamp) for c in put_calls()}
 
 
@@ -193,8 +199,6 @@ def build_run(root: Path, generated_at: str) -> None:
                                "--metar", str(root / "history/metar")]) in (0, None)
     run_tool(root, ["tools/build_site.py"])
     kit_history(root)
-    (pub,) = script_calls(STEPS[PUBLIC_STEP], "archive.py", "prepare")
-    in_dir(root, archive.main, expand(pub, root / "unused", root))
 
 
 def new_tree(root: Path) -> None:
@@ -209,7 +213,8 @@ def new_tree(root: Path) -> None:
 def fixture_history(dest: Path) -> None:
     """history/ as an earlier offline run (BUILD_0, a UTC day before BUILD_1) leaves it, never the repository's own:
     METARs for the forecast days stored by tools/metar.py, that run's forecast resolved by the Verification step's
-    `verify.py resolve` command from the asset the public release step packs, and the kit's history log and state."""
+    `verify.py resolve` command from the files the private archive step packs (which the next build's
+    tools/archive_inputs.py restores from the data lane), and the kit's history log and state."""
     with tempfile.TemporaryDirectory(prefix="vis-earlier-") as td:
         prev, runner = Path(td) / "run", Path(td) / "runner"
         new_tree(prev)
@@ -224,12 +229,11 @@ def fixture_history(dest: Path) -> None:
                         "rawOb": f"METAR {z['icao']} {t:%d%H}00Z 27008KT 9999 FEW030 15/05 Q1013"}))
         assert metar.append(prev / "history" / "metar", reports) == len(reports)
         write_forecast(prev, BUILD_0, gust=50.0, run_time="2026-10-30T12:00Z", available_at="2026-10-30T17:40Z")
-        (pub,) = script_calls(STEPS[PUBLIC_STEP], "archive.py", "prepare")
-        in_dir(prev, archive.main, expand(pub, runner, prev))
-        (res,) = script_calls(step("Verification"), "verify.py", "resolve")
+        packed = pack(prev, runner)
+        (res,) = script_calls(STEPS[VERIFY_STEP], "verify.py", "resolve")
         res = expand(res, runner, prev)
         (forecasts,) = arg(res, "--forecasts")
-        shutil.copytree(prev / "archive", forecasts)      # the step downloads the release's forecast assets here
+        shutil.copytree(packed, forecasts)      # tools/archive_inputs.py restores the data lane's files here
         run_tool(prev, ["tools/verify.py", *res])
         run_tool(prev, ["tools/build_site.py"])
         kit_history(prev)
@@ -274,7 +278,7 @@ class TestWorkflowLanes(unittest.TestCase):
         names = list(STEPS)
         self.assertEqual(names[-1], PRIVATE_STEP)
         self.assertGreater(names.index(PRIVATE_STEP), names.index("Deploy site/ to Cloudflare Pages"))
-        self.assertGreater(names.index(PRIVATE_STEP), names.index(PUBLIC_STEP))
+        self.assertGreater(names.index(PRIVATE_STEP), names.index("Commit history/"))
         text = STEPS[PRIVATE_STEP]
         self.assertIn("if: ${{ !cancelled() }}", text)
         self.assertIn("GH_TOKEN: ${{ secrets.TIC_ARCHIVE_TOKEN }}", text)
@@ -289,13 +293,17 @@ class TestWorkflowLanes(unittest.TestCase):
         text = STEPS[PRIVATE_STEP]
         self.assertIn("FORECAST: ${{ steps.forecast.outcome }}", text)
         self.assertIn("HISTORY: ${{ steps.history.outcome }}", text)
+        self.assertIn("STORES: ${{ steps.stores.outcome }}", text)
+        self.assertIn("id: stores", STEPS["Verification inputs from the private archive (stores and forecasts)"])
         self.assertIn("DEPLOYED: ${{ steps.deploy.outputs.deployed }}", text)
         self.assertIn("id: forecast", step("Forecast"))
         self.assertIn("id: history", step("History"))
         self.assertIn("id: deploy", STEPS["Deploy site/ to Cloudflare Pages"])
         f = flat(text)
-        self.assertRegex(f, r'if \[ "\$HISTORY" = "success" \]; then\s+python tools/tic_archive\.py put '
-                            r'--program vis --lane history ')
+        self.assertRegex(f, r'if \[ "\$HISTORY" = "success" \] && \[ "\$STORES" = "success" \]; then\s+'
+                            r'python tools/tic_archive\.py put --program vis --lane history ')
+        # Stores that were not restored (main's older copies) never become the newest snapshot, and turn the run red.
+        self.assertRegex(f, r'elif \[ "\$STORES" != "success" \]; then\s+echo "::error::[^"]*"\s+failed=1')
         self.assertRegex(f, r'if \[ "\$FORECAST" = "success" \] && \[ -f out/forecast\.json \]; then\s+extra=.*\s+'
                             r'python tools/archive\.py prepare .*&& python tools/tic_archive\.py put '
                             r'--program vis --lane data ')
@@ -314,17 +322,17 @@ class TestWorkflowLanes(unittest.TestCase):
         self.assertNotIn("deployed=true", skip[0])
         self.assertTrue(skip[1].lstrip().startswith('"; exit 0'), skip[1][:40])
 
-    def test_data_lane_packs_with_the_public_release_steps_command(self):
-        (pub,) = script_calls(STEPS[PUBLIC_STEP], "archive.py", "prepare")
+    def test_forecasts_go_to_the_data_lane_only(self):
+        # The cap: no build uploads to a public release any more; the forecasts go to the private data lane, packed
+        # by tools/archive.py under the names the vis-data-YYYY-MM releases used.
+        self.assertNotIn("gh release upload", WF)
+        self.assertNotIn("gh release create", WF)
         (priv,) = script_calls(STEPS[PRIVATE_STEP], "archive.py", "prepare")
-        self.assertEqual(pub, ["prepare", "out/forecast.json", "archive", "$extra"])
         self.assertEqual(priv, ["prepare", "out/forecast.json", "$RUNNER_TEMP/vis-data", "$extra"])
-        same_extra = 'extra=""; [ -f out/locations.json ] && extra="--extra out/locations.json"'
-        self.assertIn(same_extra, STEPS[PUBLIC_STEP])
-        self.assertIn(same_extra, STEPS[PRIVATE_STEP])
+        self.assertIn('extra=""; [ -f out/locations.json ] && extra="--extra out/locations.json"', STEPS[PRIVATE_STEP])
 
     def test_the_folders_the_lanes_read_are_the_ones_the_workflow_writes(self):
-        self.assertIn("git add history\n", STEPS["Commit history/"])
+        self.assertIn("git add history/log history/state.json history/verify\n", STEPS["Commit history/"])
         self.assertIn("pages deploy site --project-name vis", flat(STEPS["Deploy site/ to Cloudflare Pages"]))
         self.assertIn("--dir history --ended site/data/ended.geojson", flat(step("History")))
 
@@ -341,6 +349,7 @@ class TestEveryRunFileIsArchived(unittest.TestCase):
         cls.store = cls.work / "store"
         cls.before = {top: tree(cls.run_root / top) for top in RUN_OUTPUTS}
         cls.results = private_step(cls.run_root, cls.store, FIRST, cls.work / "runner-1")
+        cls.packed = tree(cls.work / "runner-1" / "vis-data")
 
     @classmethod
     def tearDownClass(cls):
@@ -364,7 +373,6 @@ class TestEveryRunFileIsArchived(unittest.TestCase):
     def test_the_offline_run_writes_only_the_known_folders(self):
         self.assertEqual({p.name for p in self.run_root.iterdir()}, set(RUN_INPUTS) | set(RUN_OUTPUTS))
         self.assertEqual(set(self.before["out"]), {"forecast.json", "locations.json", "verification.json"})
-        self.assertEqual(len(self.before["archive"]), 2)
         self.assertTrue(self.before["history"] and self.before["site"])
 
     def test_every_put_succeeded(self):
@@ -398,11 +406,11 @@ class TestEveryRunFileIsArchived(unittest.TestCase):
         with gzip.open(h / "log/2026/10/30.jsonl.gz", "rt", encoding="utf-8") as fh:
             self.assertTrue(all(json.loads(s)["at"].startswith("2026-10-30") for s in fh if s.strip()))
 
-    def test_data_lane_holds_the_public_release_assets_exactly(self):
+    def test_data_lane_holds_the_packed_files_exactly(self):
         with tempfile.TemporaryDirectory() as td:
             got = self.restore("data", Path(td), self.snapshot_names(FIRST)["data"])
-        # Same names and same bytes as the assets the public step uploads to vis-data-YYYY-MM.
-        self.assertEqual(got, self.before["archive"])
+        # Same names and bytes as tools/archive.py packed them (the names the vis-data-YYYY-MM releases used).
+        self.assertEqual(got, self.packed)
         names = sorted(got)
         self.assertEqual([n.split(".")[1] for n in names], ["forecast", "locations"])
         self.assertTrue(all(n.startswith("20261031T1200Z.") and ".gen-20261031T180000Z." in n for n in names))
@@ -447,7 +455,7 @@ class TestEveryRunFileIsArchived(unittest.TestCase):
         self.assertEqual(then_s, self.before["site"])
         self.assertEqual(now_s, tree(root / "site"))
         self.assertNotEqual(now_s["data/feed.geojson"], then_s["data/feed.geojson"])
-        self.assertEqual(then_d, self.before["archive"])               # the first build's files, unchanged
+        self.assertEqual(then_d, self.packed)                          # the first build's files, unchanged
         self.assertEqual(len(now_d), 2)
         self.assertTrue(all(".gen-20261031T202500Z." in n for n in now_d))
 
