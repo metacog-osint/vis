@@ -25,6 +25,7 @@ jobs:
           python tests/test_vis.py
           python tests/test_archive_lanes.py
           python tests/test_archive_inputs.py
+          python tests/test_build_gate.py
           python tests/test_no_names.py
           python tests/test_store_writes.py
           python tests/test_site_output.py
