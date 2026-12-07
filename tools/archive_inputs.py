@@ -27,6 +27,7 @@ import argparse
 import shutil
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -36,6 +37,9 @@ import tic_archive as ta  # noqa: E402
 PROGRAM = "vis"
 STORES = ("metar", "verify")
 MAIN_KEEPS = ("verify",)   # committed to main by every build too, so main's copy may be ahead of the snapshot
+
+
+WORKERS = 8  # parallel snapshot downloads in `forecasts`
 
 
 def log(msg: str) -> None:
@@ -108,8 +112,11 @@ def forecasts(dest: Path, days: float = 14, store=None, now: datetime | None = N
                    if n.endswith(".files.json") and n[:16] >= since)
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
-    for n in names:
-        arch.restore(dest, n)
+    # One snapshot at a time took about 9 s each (41 snapshots, 6.5 min, 7 Dec 2026), so they run side by side.
+    # Each snapshot writes its own file names, and the first error is raised once all have finished.
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        for fut in [pool.submit(arch.restore, dest, n) for n in names]:
+            fut.result()
     total = sum(1 for p in dest.iterdir() if p.is_file())
     log(f"restored {len(names)} data snapshots since {since}: {total} files")
     return total
