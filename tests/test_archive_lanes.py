@@ -15,7 +15,8 @@ block the deploy). The fixture is written by the program's own code (tools/metar
 history command), so it keeps their current formats.
 
 out/climate.json is not a file the build makes: build.yml downloads it from release vis-climate, where climate.yml
-keeps a dated copy of every upload. The offline run has none."""
+keeps a dated copy of every upload. The offline run has none. climate.yml puts the release's climate.json in the
+private archive's climate lane; its step is checked below."""
 from __future__ import annotations
 
 import gzip
@@ -339,6 +340,49 @@ class TestWorkflowLanes(unittest.TestCase):
     def test_both_workflows_run_these_tests(self):
         self.assertIn("python tests/test_archive_lanes.py", STEPS["Tests"])
         self.assertIn("python tests/test_archive_lanes.py", TESTS_WF)
+
+
+class TestClimateLane(unittest.TestCase):
+    STEP = "Private archive (climate cache, to tic-archive)"
+
+    def setUp(self):
+        wf = (ROOT / ".github" / "workflows" / "climate.yml").read_text(encoding="utf-8")
+        chunks = re.split(r"(?m)^      - ", wf.split("\n    steps:\n", 1)[1])[1:]
+        self.names = [m.group(1) if (m := re.match(r"name: (.+)", c)) else c.splitlines()[0] for c in chunks]
+        self.text = chunks[-1]
+
+    def test_step_follows_the_upload_and_is_loud(self):
+        self.assertEqual(self.names[-2:], ["Upload the cache", self.STEP])
+        text = self.text
+        self.assertIn("if: ${{ !cancelled() }}", text)
+        self.assertIn("GH_TOKEN: ${{ secrets.TIC_ARCHIVE_TOKEN }}", text)
+        self.assertIn("set -euo pipefail", text)
+        self.assertIn('[ -z "$GH_TOKEN" ]', text)
+        self.assertNotIn("|| true", text)
+        self.assertNotIn("continue-on-error", text)
+        # The repository's own token reads the release; the archive token is not given to that call.
+        self.assertIn('GH_TOKEN="$REPO_TOKEN" gh release download vis-climate --pattern climate.json '
+                      '--dir "$RUNNER_TEMP/vis-climate"', text)
+
+    def test_release_bytes_restore_by_sha256(self):
+        (put,) = script_calls(self.text, "tic_archive.py", "put")
+        self.assertEqual(put, ["put", "--program", PROGRAM, "--lane", "climate", "--src", "$RUNNER_TEMP/vis-climate"])
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            src, store = td / "vis-climate", td / "store"
+            src.mkdir()
+            argv = expand(put, td, td)
+            snaps = {}
+            for stamp, body in ((FIRST, b'{"points":{"a":1}}'), (SECOND, b'{"points":{"a":1,"b":2}}')):
+                (src / "climate.json").write_bytes(body)
+                self.assertEqual(run_archive(argv, td, store, stamp), 0)
+                (index,) = store.glob(f"*/{stamp}-*.files.json")
+                snaps[index.name] = hashlib.sha256(body).hexdigest()
+            for i, (name, sha) in enumerate(snaps.items()):   # the replaced copy stays restorable
+                dest = td / f"back-{i}"
+                self.assertEqual(run_archive(["restore", "--program", PROGRAM, "--lane", "climate", "--dest",
+                                              str(dest), "--snapshot", name], td, store), 0)
+                self.assertEqual(tree(dest), {"climate.json": sha})
 
 
 class TestEveryRunFileIsArchived(unittest.TestCase):

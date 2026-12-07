@@ -58,3 +58,19 @@ jobs:
           cp out/climate.json "out/climate.$stamp.json"
           gh release upload vis-climate "out/climate.$stamp.json"
           gh release upload vis-climate out/climate.json --clobber
+      # A second copy of the cache in the private archive (tools/tic_archive.py, metacog-osint/tic-archive, lane
+      # climate), which never replaces an asset. It takes the bytes the release holds after the step above, so a restore
+      # matches the public asset by sha256; an unchanged cache is skipped by the tool. A missing token, a failed
+      # download or a failed put turns the run red. Token: TIC_ARCHIVE_TOKEN, contents:write on tic-archive only.
+      - name: Private archive (climate cache, to tic-archive)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ secrets.TIC_ARCHIVE_TOKEN }}
+          REPO_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::secret TIC_ARCHIVE_TOKEN is not set, so the climate cache did not reach the private archive"; exit 1
+          fi
+          GH_TOKEN="$REPO_TOKEN" gh release download vis-climate --pattern climate.json --dir "$RUNNER_TEMP/vis-climate"
+          python tools/tic_archive.py put --program vis --lane climate --src "$RUNNER_TEMP/vis-climate"
