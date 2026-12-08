@@ -30,24 +30,31 @@ jobs:
     timeout-minutes: 3
     permissions:
       actions: read
+      contents: read  # the checkout of tools/build_gate.py
     outputs:
       skip: ${{ steps.check.outputs.skip }}
     steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'schedule'
+        with:
+          sparse-checkout: tools/build_gate.py
+          sparse-checkout-cone-mode: false
       - id: check
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The last run that deployed the site counts, even if a later step (the private archive) turned it red.
           last=""
-          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=success&per_page=20" --jq '.workflow_runs[].id' || true); do
-            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "build" and .conclusion == "success")][0].completed_at // empty' || true)
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=completed&per_page=20" --jq '.workflow_runs[].id' || true); do
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" | python3 tools/build_gate.py || true)
             [ -n "$last" ] && break
           done
           if [ -n "$last" ] && [ $(( $(date -u +%s) - $(date -u -d "$last" +%s) )) -lt 21600 ]; then
             echo "skip=yes" >> "$GITHUB_OUTPUT"
-            echo "A build finished at $last, under 6 hours ago: skipping this run."
+            echo "A build deployed the site at $last, under 6 hours ago: skipping this run."
           else
-            echo "Last successful build: ${last:-none found}. Running."
+            echo "Last deploy: ${last:-none found}. Running."
           fi
   build:
     needs: gate
@@ -65,6 +72,7 @@ jobs:
           python tests/test_vis.py
           python tests/test_archive_lanes.py
           python tests/test_archive_inputs.py
+          python tests/test_build_gate.py
           python tests/test_no_names.py
           python tests/test_store_writes.py
           python tests/test_site_output.py
