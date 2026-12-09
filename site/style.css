@@ -192,6 +192,18 @@ h1 .sub {
 table.skill { border-collapse: collapse; width: 100%; font-size: 12.5px; margin: 0 0 10px; }
 table.skill th, table.skill td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
 table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 500; }
+.rel-head { margin: 14px 0 4px; font-size: 14px; font-weight: 600; }
+.rel-charts { display: flex; flex-wrap: wrap; gap: 14px 22px; margin: 0 0 10px; }
+.rel-fig { margin: 0; flex: 0 1 250px; min-width: 200px; }
+.rel-fig figcaption { font-size: 12.5px; font-weight: 500; margin: 0 0 4px; }
+.rel-svg { display: block; width: 100%; height: auto; }
+.rel-grid { stroke: var(--rule); stroke-width: 1; }
+.rel-perfect { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.rel-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.rel-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.rel-dot:hover { fill: var(--ink); }
+.rel-tick { fill: var(--muted); font-size: 10.5px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.rel-axis { fill: var(--muted); font-size: 11px; }
 .thresh-list { margin: 0; padding-left: 18px; font-size: 13px; }
 .thresh-list li { margin-bottom: 6px; }
 .cig-reach { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 11px;
