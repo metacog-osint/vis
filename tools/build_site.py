@@ -416,6 +416,18 @@ h1 .sub {
 table.skill { border-collapse: collapse; width: 100%; font-size: 12.5px; margin: 0 0 10px; }
 table.skill th, table.skill td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
 table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 500; }
+.rel-head { margin: 14px 0 4px; font-size: 14px; font-weight: 600; }
+.rel-charts { display: flex; flex-wrap: wrap; gap: 14px 22px; margin: 0 0 10px; }
+.rel-fig { margin: 0; flex: 0 1 250px; min-width: 200px; }
+.rel-fig figcaption { font-size: 12.5px; font-weight: 500; margin: 0 0 4px; }
+.rel-svg { display: block; width: 100%; height: auto; }
+.rel-grid { stroke: var(--rule); stroke-width: 1; }
+.rel-perfect { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.rel-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.rel-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.rel-dot:hover { fill: var(--ink); }
+.rel-tick { fill: var(--muted); font-size: 10.5px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.rel-axis { fill: var(--muted); font-size: 11px; }
 .thresh-list { margin: 0; padding-left: 18px; font-size: 13px; }
 .thresh-list li { margin-bottom: 6px; }
 .cig-reach { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 11px;
@@ -870,6 +882,77 @@ def _num(v, fmt="{:.3f}"):
     return "–" if v is None else fmt.format(v)
 
 
+def _thr(c: dict) -> str:
+    """A score row's threshold as text, such as "≤ 3000 m"; empty when the row has none."""
+    if c.get("threshold") is None:
+        return ""
+    return f'{"≤" if c["hazard"] in ("vis", "cold", "ceiling") else "≥"} {c["threshold"]:g} {c.get("unit") or ""}'.strip()
+
+
+# The reliability chart's plot box inside its 250 by 230 viewBox: left, top and side in px.
+REL_X0, REL_Y0, REL_SIDE = 58, 10, 180
+
+
+def reliability_svg(c: dict) -> str:
+    """One score row's reliability diagram as inline SVG (no script, no inline style: the page's CSP allows neither).
+
+    x is the mean probability Vis gave in each ICD 203 band, y is how often the hazard was then observed. The dashed
+    diagonal is perfect reliability. A dot's area follows the number of forecasts in its band, and each dot carries
+    its figures in a <title>, which browsers show on hover."""
+    from html import escape
+    bands = [b for b in c.get("reliability") or [] if b.get("n")]
+    if not bands:
+        return ""
+    x = lambda p: REL_X0 + REL_SIDE * min(1.0, max(0.0, p))            # noqa: E731
+    y = lambda o: REL_Y0 + REL_SIDE * (1 - min(1.0, max(0.0, o)))      # noqa: E731
+    n_max = max(b["n"] for b in bands)
+    name = f'{HAZ_NAMES.get(c["hazard"], c["hazard"])} ({c["level"]})'
+    label = (f'Reliability chart, {name}: ' + "; ".join(
+        f'{b["band"]}, forecast {b["mean_p"]:.0%}, observed {b["observed"]:.0%}' for b in bands) + '.')
+    out = [f'<svg class="rel-svg" viewBox="0 0 250 230" role="img" aria-label="{escape(label, quote=True)}">']
+    for t in (0.0, 0.5, 1.0):
+        out.append(f'<line class="rel-grid" x1="{x(t):g}" y1="{y(0):g}" x2="{x(t):g}" y2="{y(1):g}"/>'
+                   f'<line class="rel-grid" x1="{x(0):g}" y1="{y(t):g}" x2="{x(1):g}" y2="{y(t):g}"/>'
+                   f'<text class="rel-tick" x="{x(t):g}" y="{y(0) + 20:g}" text-anchor="middle">{t:.0%}</text>'
+                   f'<text class="rel-tick" x="{x(0) - 12:g}" y="{y(t) + 3.5:g}" text-anchor="end">{t:.0%}</text>')
+    out.append(f'<line class="rel-perfect" x1="{x(0):g}" y1="{y(0):g}" x2="{x(1):g}" y2="{y(1):g}"/>'
+               f'<text class="rel-axis" x="{x(0.5):g}" y="226" text-anchor="middle">Forecast probability</text>'
+               f'<text class="rel-axis" x="10" y="{y(0.5):g}" text-anchor="middle" '
+               f'transform="rotate(-90 10 {y(0.5):g})">Observed frequency</text>')
+    if len(bands) > 1:
+        out.append('<polyline class="rel-line" points="' + " ".join(
+            f'{x(b["mean_p"]):.1f},{y(b["observed"]):.1f}' for b in bands) + '"/>')
+    for b in bands:
+        r = 4 + 4 * (b["n"] / n_max) ** 0.5
+        out.append(f'<circle class="rel-dot" cx="{x(b["mean_p"]):.1f}" cy="{y(b["observed"]):.1f}" r="{r:.1f}">'
+                   f'<title>{escape(b["band"])}: forecast {b["mean_p"]:.0%}, observed {b["observed"]:.0%} '
+                   f'({b["n"]:,} forecast{"" if b["n"] == 1 else "s"})</title></circle>')
+    out.append('</svg>')
+    return "".join(out)
+
+
+def reliability_html(cells: list[dict]) -> str:
+    """The reliability charts for the readable rows (all leads), one small chart each, with how to read them."""
+    from html import escape
+    figs = []
+    for c in cells:
+        svg = reliability_svg(c)
+        if svg:
+            thr = _thr(c)
+            figs.append(f'<figure class="rel-fig"><figcaption>{escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} '
+                        f'({escape(c["level"])}{", " + escape(thr) if thr else ""}), {c["n"]:,} forecasts'
+                        f'</figcaption>{svg}</figure>')
+    if not figs:
+        return ""
+    return ('<h3 class="rel-head">Reliability</h3><p class="small">When Vis gave a probability, how often did the '
+            'hazard then happen? Each dot is one ICD 203 likelihood band: across is the average probability Vis '
+            'gave, up is how often the station then showed the hazard. On the dashed line the two match. A dot '
+            'below the line means the forecasts in that band were too high; above it, too low. Larger dots hold '
+            'more forecasts; hover over a dot for its figures, which are also listed under the charts. Only rows '
+            'with enough forecasts to read are drawn, all lead days together.</p>'
+            '<div class="rel-charts">' + "".join(figs) + '</div>')
+
+
 def verification_html(doc: dict | None) -> str:
     """The "Measured skill" card, rendered at build time from tools/verify.py's scores (escaped, no script)."""
     from html import escape
@@ -899,7 +982,7 @@ def verification_html(doc: dict | None) -> str:
            '<th>Lead (days)</th><th>Forecasts</th><th>Observed</th><th>Points (with events)</th><th>Brier</th>'
            '<th>Skill</th><th>Read</th></tr></thead><tbody>']
     for c in doc["scores"]:
-        thr = "" if c.get("threshold") is None else f'{"≤" if c["hazard"] in ("vis", "cold", "ceiling") else "≥"} {c["threshold"]:g} {c.get("unit") or ""}'
+        thr = _thr(c)
         lead = "all" if c["lead_days"] == "all" else str(c["lead_days"])
         read = "yes" if c.get("readable") else "too few to read"
         cls = ' class="skill-all"' if lead == "all" else ""
@@ -910,6 +993,7 @@ def verification_html(doc: dict | None) -> str:
                    f'<td>{read}</td></tr>')
     out.append('</tbody></table></div>')
     rel = [c for c in doc["scores"] if c["lead_days"] == "all" and c.get("readable")]
+    out.append(reliability_html(rel))
     for c in rel:
         out.append(f'<p class="small"><b>Reliability, {escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} '
                    f'({escape(c["level"])}), all leads:</b> ' + "; ".join(

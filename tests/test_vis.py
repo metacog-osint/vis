@@ -1,6 +1,7 @@
 """Offline unit tests for Vis (Operational weather & illumination): astro, forecast scoring, doctrine registers,
 contract v2 feed, and static site build."""
 import json
+import re
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -909,6 +910,44 @@ class WxMapTests(unittest.TestCase):
                                                          "threshold": 65.0, "unit": "km/h", "n": 1, "events": 0}],
                                               "rules": {}})
         self.assertIn('<div class="table-wrap" tabindex="0" role="region" aria-label="Measured skill scores', html)
+
+    def test_reliability_chart_is_drawn_for_readable_rows_only(self):
+        bands = [{"band": "Almost no chance", "n": 400, "mean_p": 0.01, "observed": 0.02},
+                 {"band": "Likely", "n": 25, "mean_p": 0.7, "observed": 0.4},
+                 {"band": "Almost certain", "n": 1, "mean_p": 1.0, "observed": 1.0}]
+        row = {"hazard": "vis", "level": "amber", "lead_days": "all", "threshold": 3000.0, "unit": "m", "n": 426,
+               "events": 19, "points": 9, "points_with_events": 4, "brier": 0.05,
+               "brier_skill_vs_sample_climatology": 0.1, "reliability": bands}
+        doc = {"rules": {}, "scores": [
+            {**row, "readable": True},
+            {**row, "lead_days": 2, "readable": True},              # a lead-day row: listed, not charted
+            {**row, "hazard": "wind", "readable": False}]}          # too few to read: not charted
+        html = build_site.verification_html(doc)
+        self.assertEqual(html.count('<svg class="rel-svg"'), 1)
+        self.assertEqual(html.count('<circle class="rel-dot"'), 3)
+        self.assertIn("Poor visibility (trial) (amber, ≤ 3000 m), 426 forecasts", html)
+        self.assertIn("<title>Likely: forecast 70%, observed 40% (25 forecasts)</title>", html)
+        self.assertIn("<title>Almost certain: forecast 100%, observed 100% (1 forecast)</title>", html)
+        self.assertIn('role="img" aria-label="Reliability chart, Poor visibility (trial) (amber): ', html)
+        # The page's CSP allows no script and no inline style, so the chart uses neither.
+        self.assertNotIn("<script", html)
+        self.assertNotIn("style=", html)
+        # A dot sits at (mean probability, observed frequency) inside the plot box; the largest band has the largest dot.
+        x0, y0, side = build_site.REL_X0, build_site.REL_Y0, build_site.REL_SIDE
+        self.assertIn(f'cx="{x0 + side * 0.7:.1f}" cy="{y0 + side * 0.6:.1f}"', html)
+        radii = [float(r) for r in re.findall(r'<circle class="rel-dot"[^>]* r="([\d.]+)"', html)]
+        self.assertEqual(max(radii), radii[0])
+        self.assertGreaterEqual(min(radii), 4.0)
+        # No readable row: no chart and no heading.
+        none = build_site.verification_html({"rules": {}, "scores": [{**row, "readable": False}]})
+        self.assertNotIn("rel-svg", none)
+        self.assertNotIn("rel-head", none)
+        self.assertEqual(build_site.reliability_svg({**row, "reliability": []}), "")
+
+    def test_reliability_chart_styles_are_in_the_stylesheet(self):
+        for cls in (".rel-charts", ".rel-fig", ".rel-svg", ".rel-grid", ".rel-perfect", ".rel-line", ".rel-dot",
+                    ".rel-tick", ".rel-axis", ".rel-head"):
+            self.assertIn(cls + " ", build_site.STYLE_CSS)
 
     def test_limits_list_names_every_hazard_verify_scores(self):
         for h in verify.SCORED:

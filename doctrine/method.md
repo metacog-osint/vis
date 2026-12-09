@@ -141,7 +141,9 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
 - **Scores** (`site/data/verification.json`, the page's "Measured skill" card): Brier score, skill against the
   sample's own observed frequency, and reliability in the ICD 203 likelihood bands, by hazard, threshold and lead day,
   with one forecast per model run. A row is marked too few to read unless it has at least 100 forecasts and 10
-  observed events at 3 or more points.
+  observed events at 3 or more points. Each readable row (all lead days together) also has a reliability chart on
+  the page: one dot per likelihood band, the mean probability Vis gave across and the observed frequency up,
+  against the diagonal where the two match; a dot's area follows the number of forecasts in the band.
 - **First read (24 Nov 2026, 19 to 23 Nov):** 5,929 forecasts resolved. No wind, heat or cold event was observed. Poor
   visibility (3 km) was observed 39 times, all at Srinagar (VISR), on days the forecast gave almost no chance, while
   none of the 20 forecasts at "Likely" or above verified. That is one station and one week, too small to read, but
