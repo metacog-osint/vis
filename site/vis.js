@@ -74,7 +74,7 @@ function dayCell(d, hz) {
 function nightCell(n, tz) {
   const lowH = Math.floor((n.dark_low_light_min || 0) / 60);
   const lowM = (n.dark_low_light_min || 0) % 60;
-  return `<td class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · low-light dark <span class="mono">${lowH}h ${lowM}m</span></div>
+  return `<td class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · <span title="Low-light dark: time with the sun more than 12° below the horizon and the moon down or under a quarter lit">low-light dark</span> <span class="mono">${lowH}h ${lowM}m</span></div>
     <div>Sunset ${timePair(n.sunset_dusk, tz)}</div>
     <div>Civil dusk ${timePair(n.civil_dusk, tz)}</div>
     <div>Civil dawn ${timePair(n.civil_dawn, tz)}</div>
@@ -192,9 +192,16 @@ async function init() {
   const dayHours = doc.zones[0]?.days?.[0]?.hours ?? 24;   // today's column counts only the hours still ahead
   const dayFrom = doc.zones[0]?.days?.[0]?.from;
   const thead = document.getElementById("vis-thead");
+  // How we know each column, from the forecast's own fields: the ensemble members and models used, and its source
+  // line (sun and moon computed). Every day cell is a forecast; tonight's light is computed, never observed.
+  const usedModels = (doc.models || []).filter((m) => m.used !== false).map((m) => (m.id === "ncep_gefs025" ? "NOAA GEFS" : m.id === "ecmwf_ifs025" ? "ECMWF IFS" : m.id));
+  const fcWhy = `Forecast: the share of ${doc.members_used || "the"} ensemble members${usedModels.length ? ` (${usedModels.join(" and ")})` : ""} that reach each threshold. A chance, not a report of what happened.`;
+  const fcTag = `<span class="rel" title="${esc(fcWhy)}">Forecast</span>`;
+  const astro = /computed/i.test(doc.source || "");
+  const lightTag = astro ? ` <span class="rel" title="Computed by Vis from the sun’s and moon’s positions (Meeus’s formulas), checked against the US Naval Observatory. Not observed: cloud can still hide the moon.">Computed</span>` : "";
   thead.innerHTML = `<tr><th scope="col">Zone and forecast point</th>${days
-    .map((d, i) => `<th scope="col">${esc(fmtDay(d))}${i === 0 && dayHours < 24 ? `<span class="station-meta">${esc(`from ${T ? T.format(dayFrom) : dayFrom.replace("T", " ") + " UTC"}`)}</span>` : ""}</th>`)
-    .join("")}<th scope="col">Tonight’s light</th></tr>`;
+    .map((d, i) => `<th scope="col">${esc(fmtDay(d))} ${fcTag}${i === 0 && dayHours < 24 ? `<span class="station-meta">${esc(`from ${T ? T.format(dayFrom) : dayFrom.replace("T", " ") + " UTC"}`)}</span>` : ""}</th>`)
+    .join("")}<th scope="col">Tonight’s light${lightTag}</th></tr>`;
 
   const tbody = document.getElementById("vis-tbody");
   tbody.innerHTML = (doc.zones || [])

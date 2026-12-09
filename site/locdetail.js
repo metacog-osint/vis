@@ -22,6 +22,16 @@ const HAZ_NAMES = { wind: "Strong wind", lowcloud: "Low cloud cover", vis: "Poor
   snow: "Heavy snow", icing: "Freezing rain / icing", heat: "Extreme heat", cold: "Extreme cold" };
 const RANK = { green: 0, yellow: 1, amber: 2, red: 3 };
 const MONTHS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+// Plain labels for how each part of the pop-up is known: measured at the station, an official forecast, a model
+// forecast, or computed. The hover text says from what.
+const REL = {
+  metar: ["Measured", "Measured at the station: its routine weather report (METAR), from the NOAA Aviation Weather Center."],
+  taf: ["Official forecast", "The airfield’s official forecast (TAF), issued by its weather service, from the NOAA Aviation Weather Center."],
+  ens: ["Forecast", "Ensemble forecast: the share of ensemble members that reach each threshold. A chance, not a report of what happened."],
+  det: ["Forecast", "Model forecast from Open-Meteo’s best-match models for the days ahead. The past days are the models’ own analysis, not station observations."],
+  sun: ["Computed", "Computed by Vis from the sun’s and moon’s positions (Meeus’s formulas), not observed."],
+};
+const rel = (k) => ` <span class="loc-tag rel" title="${esc(REL[k][1])}">${esc(REL[k][0])}</span>`;
 // A METAR older than this is marked old and its flight category is hidden: stations report every 30 or 60 minutes,
 // so past 90 minutes at least one routine report is missing.
 export const METAR_OLD_MIN = 90;
@@ -292,7 +302,7 @@ function nowCard(doc, nowMs) {
     const tag = old
       ? `<span class="loc-tag loc-tag-old" title="Over ${METAR_OLD_MIN} minutes old, so its flight category is not shown">old report</span>`
       : m.flight_category ? `<span class="loc-tag" title="Flight category in this report: VFR, MVFR, IFR or LIFR">${esc(m.flight_category)}</span>` : "";
-    return `<div class="loc-card"><h3>Latest METAR ${tag}</h3>
+    return `<div class="loc-card"><h3>Latest METAR ${tag}${rel("metar")}</h3>
       <p class="loc-big">${deg(m.temp_c)} <span class="small">dew point ${deg(m.dewpoint_c)}</span></p>
       <dl class="loc-dl"><dt>Report</dt><dd>${esc(when(m.obs_time))}${age !== null ? ` <span class="${old ? "loc-old" : ""}">(${esc(ago(age))})</span>` : ""}</dd>
       <dt>Wind</dt><dd>${esc(wind)}</dd><dt>Visibility</dt><dd>${esc(m.visibility ?? "–")} sm</dd>
@@ -327,7 +337,7 @@ function sunCard(doc) {
   const s = doc.today?.sun || {};
   const n = doc.today?.night || {};
   const rise = s.polar === "polar_night" ? "no sunrise (polar night)" : s.polar === "midnight_sun" ? "sun up all day" : null;
-  return `<div class="loc-card"><h3>Sun and moon</h3>
+  return `<div class="loc-card"><h3>Sun and moon${rel("sun")}</h3>
     <dl class="loc-dl">${rise ? `<dt>Sun</dt><dd>${esc(rise)}</dd>` : `<dt>Sunrise</dt><dd>${pair(s.sunrise)}</dd><dt>Sunset</dt><dd>${pair(s.sunset)}</dd>`}
     <dt>Day length</dt><dd>${hm(s.day_length_min)}</dd><dt>Solar noon</dt><dd>${pair(s.solar_noon)} (sun ${num(s.noon_altitude_deg, 0)}° up)</dd>
     <dt>Civil dusk</dt><dd>${pair(n.civil_dusk)}</dd><dt>Civil dawn</dt><dd>${pair(n.civil_dawn)}</dd>
@@ -402,7 +412,7 @@ function tafBlock(doc, nowMs) {
   const t = doc.now?.taf;
   const st = tafState(t, nowMs);
   if (st === "current") {
-    return `<h3 class="loc-h">TAF <span class="small">issued ${esc(when(t.issued))}; valid ${esc(when(t.valid_from))} to ${esc(when(t.valid_to))}</span></h3>
+    return `<h3 class="loc-h">TAF${rel("taf")} <span class="small">issued ${esc(when(t.issued))}; valid ${esc(when(t.valid_from))} to ${esc(when(t.valid_to))}</span></h3>
       <p class="loc-raw mono">${esc(t.raw)}</p>`;
   }
   const why = st === "ended" ? ` The last one Vis holds ran to ${esc(when(t.valid_to))}.` : "";
@@ -436,8 +446,8 @@ function render(doc, body) {
   body.innerHTML = `
     ${doc.errors?.length ? `<p class="stale">${esc(doc.errors.filter((e) => !e.startsWith("climate")).length ? "Some of this location's data could not be fetched in the last build; the parts shown are what came back." : "Climatology for this point is still being built (a few points a day); normals and records follow.")}</p>` : ""}
     <div class="loc-cards">${nowCard(doc, nowMs)}${todayCard(doc)}${sunCard(doc)}${siteCard(doc)}</div>
-    <h3 class="loc-h">Ensemble outlook <span class="small">(the table's stoplight for this point)</span></h3>${outlook(doc)}
-    <h3 class="loc-h">Forecast and the past week <span class="small">(Open-Meteo best-match models; times in your zone, days in the station's)</span></h3>
+    <h3 class="loc-h">Ensemble outlook${rel("ens")} <span class="small">(the table's stoplight for this point)</span></h3>${outlook(doc)}
+    <h3 class="loc-h">Forecast and the past week${rel("det")} <span class="small">(Open-Meteo best-match models; times in your zone, days in the station's)</span></h3>
     <div id="loc-charts"></div>
     <h3 class="loc-h">Trend against normal</h3>${trendText(doc.trends)}
     <h3 class="loc-h">Day by day</h3>${dailyTable(doc)}
