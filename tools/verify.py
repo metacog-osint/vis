@@ -13,6 +13,10 @@ What METARs can resolve, and how (method `vis-verify/1`):
   UTC) inside the forecast's window for that UTC day takes the station report nearest the step, within 60 minutes;
   wind uses the larger of the mean wind and the gust. The hazard is observed when the same test the forecast used
   (`forecast.hit`) holds on `min_steps` consecutive steps, as in the forecast.
+- Runs across 00 UTC: a forecast file that says `carry_across_00z` (builds from 9 Dec 2026) counted a run of steps
+  for the day its first step falls in, finishing on the next day's first step or steps (21Z with 00Z). Its days are
+  resolved the same way, with those next-day steps read too, and their lines carry `"carry": true`. Older files are
+  resolved as they were scored, inside the UTC day, so each forecast meets the observation its own rule defines.
 - ceiling (the "Low ceiling" trial, from 27 Nov 2026): the report's lowest BKN, OVC or VV base, from the raw text
   before any TEMPO, BECMG, NOSIG or RMK group, in metres above the aerodrome. FEW or SCT only, CAVOK, NSC, SKC, CLR and
   NCD mean no ceiling (stored as gefs.NO_CEILING_M); CAVOK and NSC only say nothing below 1,500 m, so ceiling
@@ -147,6 +151,12 @@ def steps_for(day, start_iso):
     return [d0 + timedelta(hours=h) for h in range(0, 24, STEP_H) if d0 + timedelta(hours=h) >= start]
 
 
+def carried_steps(day, n):
+    """The first `n` model steps of the next UTC day: the steps that can finish a run begun on `day`."""
+    d1 = _t(day + "T00:00") + timedelta(days=1)
+    return [d1 + timedelta(hours=k * STEP_H) for k in range(max(0, n))]
+
+
 def nearest(reports, at, hazard):
     best, gap = None, None
     for r in reports:
@@ -158,29 +168,31 @@ def nearest(reports, at, hazard):
     return best
 
 
-def resolve_level(hz, threshold, steps, reports):
-    """(outcome 1/0/None, steps seen, extreme value, why)."""
+def resolve_level(hz, threshold, steps, reports, carried=()):
+    """(outcome 1/0/None, steps seen, extreme value, why). `carried` are the steps just after the window that can
+    finish a run begun inside it (carried_steps), never start one; steps seen and the extreme are the window's own."""
+    own = len(steps)
     vals = []
-    for s in steps:
+    for s in list(steps) + list(carried):
         r = nearest(reports, s, hz["id"])
         vals.append(value(hz["id"], r) if r else None)
-    seen = [v for v in vals if v is not None]
+    seen = [v for v in vals[:own] if v is not None]
     ext = None
     if seen:
         ext = round(min(seen) if hz["dir"] == "below" else max(seen), 1)
     flags = [None if v is None else bool(forecast.hit(v, threshold, hz["dir"])) for v in vals]
     run = best = 0
-    for f in flags:
-        run = run + 1 if f else 0
+    for i, f in enumerate(flags):
+        run = run + 1 if f and (run or i < own) else 0
         best = max(best, run)
     need = hz.get("min_steps", 1)
     if best >= need:
         return 1, len(seen), ext, None
-    if len(steps) < need:
+    if own == 0 or len(flags) < need:
         return None, len(seen), ext, "window shorter than the persistence rule"
     if not reports:
         return None, 0, None, "no reports from the station"
-    if len(seen) < MIN_COVERAGE * len(steps):
+    if len(seen) < MIN_COVERAGE * own:
         return None, len(seen), ext, "too few reports in the window"
     for i, f in enumerate(flags):
         if f and ((i > 0 and flags[i - 1] is None) or (i + 1 < len(flags) and flags[i + 1] is None)):
@@ -204,8 +216,9 @@ def _append(path, rows):
                 fh.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
-def observe(hazards, zone, day, steps, obs_base):
-    """One observation line for a point, UTC day and window start (shared by every forecast with that window)."""
+def observe(hazards, zone, day, steps, obs_base, carry=False):
+    """One observation line for a point, UTC day, window start and run rule (shared by every forecast with that
+    window and rule). With `carry`, a run begun in the window may finish on the next day's first steps."""
     d0 = _t(day + "T00:00")
     reps = metar.load_range(obs_base, [(d0 + timedelta(days=k)).strftime("%Y-%m-%d") for k in (-1, 0, 1)])
     reports = reps.get(zone.get("icao"), [])
@@ -217,24 +230,34 @@ def observe(hazards, zone, day, steps, obs_base):
         obs[hid] = {}
         seen = ext = None
         for lvl in ("amber", "red"):
-            o, seen, ext, why = resolve_level(hz, hz[lvl], steps, reports)
+            more = carried_steps(day, hz.get("min_steps", 1) - 1) if carry else ()
+            o, seen, ext, why = resolve_level(hz, hz[lvl], steps, reports, more)
             obs[hid][lvl] = {"outcome": o, "threshold": hz[lvl], "why": why}
         obs[hid]["steps_seen"], obs[hid]["extreme"] = seen, ext
-    return {"method": METHOD, "zone": zone["id"], "icao": zone.get("icao"), "day": day,
-            "start": steps[0].strftime("%Y-%m-%dT%H:%MZ") if steps else None, "steps": len(steps),
-            "reports": len(reports), "obs": obs}
+    row = {"method": METHOD, "zone": zone["id"], "icao": zone.get("icao"), "day": day,
+           "start": steps[0].strftime("%Y-%m-%dT%H:%MZ") if steps else None, "steps": len(steps),
+           "reports": len(reports), "obs": obs}
+    if carry:
+        row["carry"] = True
+    return row
+
+
+def _key(r):
+    """What joins a forecast line to its observation line: point, UTC day, window start and run rule."""
+    return (r["zone"], r["day"], r["start"], bool(r.get("carry")))
 
 
 def resolve(forecast_dir, obs_base, verify_dir, now=None):
     """Append observations (observed.jsonl) and forecast probabilities (pairs.jsonl) for days that have ended.
 
-    observed.jsonl: one line per point, UTC day and window start. pairs.jsonl: one line per forecast, point and day,
-    holding the amber and red probabilities of the scored hazards and the window start that joins it to its
-    observation. Lines already stored are never rewritten; each run adds only what is new.
+    observed.jsonl: one line per point, UTC day, window start and run rule (`carry`). pairs.jsonl: one line per
+    forecast, point and day, holding the amber and red probabilities of the scored hazards and the window start and
+    run rule that join it to its observation. Lines already stored are never rewritten; each run adds only what is
+    new.
     """
     now = now or datetime.now(timezone.utc)
     vdir = Path(verify_dir)
-    have_obs = {(r["zone"], r["day"], r["start"]) for r in load_jsonl(vdir / "observed.jsonl")}
+    have_obs = {_key(r) for r in load_jsonl(vdir / "observed.jsonl")}
     have_pair = {(r["forecast"], r["zone"], r["day"]) for r in load_jsonl(vdir / "pairs.jsonl")}
     new_obs, new_pairs = [], []
     stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -248,6 +271,7 @@ def resolve(forecast_dir, obs_base, verify_dir, now=None):
         hazards = {**SCORED_DEFS, **{h["id"]: h for h in doc.get("hazards", [])}}
         gen = doc["generated_at"]
         ceiling_method = (doc.get("ceiling") or {}).get("method")
+        carry = bool(doc.get("carry_across_00z"))   # the run rule this file was scored by
         for z in doc.get("zones", []):
             for d in z.get("days", []):
                 day = d["day"]
@@ -255,11 +279,11 @@ def resolve(forecast_dir, obs_base, verify_dir, now=None):
                     continue
                 steps = steps_for(day, d.get("from"))
                 start = steps[0].strftime("%Y-%m-%dT%H:%MZ") if steps else None
-                if (z["id"], day, start) not in have_obs:
-                    row = observe(hazards, z, day, steps, obs_base)
+                if (z["id"], day, start, carry) not in have_obs:
+                    row = observe(hazards, z, day, steps, obs_base, carry)
                     row["resolved_at"] = stamp
                     new_obs.append(row)
-                    have_obs.add((z["id"], day, start))
+                    have_obs.add((z["id"], day, start, carry))
                 p = {}
                 for hid in SCORED:
                     fc = (d.get("hazards") or {}).get(hid)
@@ -268,7 +292,7 @@ def resolve(forecast_dir, obs_base, verify_dir, now=None):
                 new_pairs.append({"forecast": name, "run": m.group(1) if m else None, "generated_at": gen,
                                   "zone": z["id"], "day": day, "start": start,
                                   "lead_days": (_t(day + "T00:00").date() - _t(gen).date()).days, "p": p,
-                                  "ceiling_method": ceiling_method})
+                                  "ceiling_method": ceiling_method, **({"carry": True} if carry else {})})
                 have_pair.add((name, z["id"], day))
     _append(vdir / "observed.jsonl", new_obs)
     _append(vdir / "pairs.jsonl", new_pairs)
@@ -278,10 +302,10 @@ def resolve(forecast_dir, obs_base, verify_dir, now=None):
 def joined(verify_dir):
     """Rows of (forecast, point, day, hazard, level, p, outcome) built from the two stores."""
     vdir = Path(verify_dir)
-    obs = {(r["zone"], r["day"], r["start"]): r for r in load_jsonl(vdir / "observed.jsonl")}
+    obs = {_key(r): r for r in load_jsonl(vdir / "observed.jsonl")}
     rows = []
     for pr in load_jsonl(vdir / "pairs.jsonl"):
-        o = obs.get((pr["zone"], pr["day"], pr["start"]))
+        o = obs.get(_key(pr))
         for hid, vals in pr["p"].items():
             for lvl, p in (("amber", vals[0]), ("red", vals[1])):
                 ob = ((o or {}).get("obs") or {}).get(hid, {}).get(lvl) or {}

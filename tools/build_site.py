@@ -130,7 +130,7 @@ INDEX_HTML = """<!doctype html>
       <div class="card">
         <h2>Hazard thresholds</h2>
         <p class="small">Each day column is a UTC day. Times show in your own time zone (the Time button changes it).</p>
-        <p class="small">Both models step every 3 hours (Open-Meteo serves the hours between interpolated), so a hazard must hold on two consecutive 3-hourly steps in a UTC day; a brief shower or gust does not colour the whole day.</p>
+        <p class="small">Both models step every 3 hours (Open-Meteo serves the hours between interpolated), so a hazard must hold on two consecutive 3-hourly steps; a brief shower or gust does not colour the whole day. A run of steps counts for the UTC day its first step falls in, so 21Z with the next day’s 00Z counts for the first day.</p>
         <ul id="vis-thresholds" class="thresh-list"></ul>
       </div>
       <div class="card">
@@ -152,7 +152,7 @@ INDEX_HTML = """<!doctype html>
       <div class="card" id="about">
         <h2>About Vis</h2>
         <p class="small"><b>What it is.</b> A program of The Intelligence Company. For each of <a href="https://watchfloor.theintelligence.company">Watchfloor</a>’s conflict zones, Vis estimates how likely the coming week’s weather is to degrade air, ISR, maritime or ground operations, names the hazard behind it, and gives tonight’s light.</p>
-        <p class="small"><b>Method.</b> Twice a day, after the 00Z and 12Z ensemble runs reach Open-Meteo, Vis reads every member’s forecast at each point (3-hourly model steps) and counts the members that reach each hazard’s amber and red thresholds. A model whose newest run on Open-Meteo is more than 24 hours old is left out, and the page says so. Today’s column counts only the hours still ahead. Sun and moon are computed with Meeus’s formulas; checked against the US Naval Observatory at four points on 31 Oct 2026, sun times agreed within 1 minute and moon times within 2.</p>
+        <p class="small"><b>Method.</b> Twice a day Vis reads each model’s newest run on Open-Meteo (named with its run time at the top of the page): every member’s forecast at each point, at the model’s 3-hourly steps. It counts the members that reach each hazard’s amber and red thresholds. A model whose newest run on Open-Meteo is more than 24 hours old is left out, and the page says so. Today’s column counts only the hours still ahead, so its rain and snow totals cover those hours only; with under 3 hours of the UTC day left there is no model step to judge, and the column is grey (“too short”), never Green. Sun and moon are computed with Meeus’s formulas; checked against the US Naval Observatory at four points on 31 Oct 2026, sun times agreed within 1 minute and moon times within 2.</p>
         <p class="small"><b>Limits.</b></p>
         <ul class="thresh-list" id="vis-limits">
           <li>Not an official forecast, and not for flight planning or go/no-go decisions. Use your weather unit or the national meteorological service.</li>
@@ -606,6 +606,7 @@ function dayCell(d, hz) {
     const sev = level === "red" && v.colour !== "red" ? ' <span class="small" title="This colour comes from the chance of the severe (red) threshold. Yellow starts at 5%, Amber at 20%, Red at 45%.">(severe threshold)</span>' : "";
     return `<div class="driver-line"><b>${esc(hz[k]?.name || k)}${esc(lim)}</b>: ${esc(term)} · <span class="mono">${Math.round(p * 100)}%</span>${sev}</div>`;
   });
+  if (d.short) return '<td class="day-cell col-none"><div class="day-head">TOO SHORT</div><div class="driver-line">Too little of this UTC day was left at the build to judge a hazard</div></td>';
   if (d.colour === "none") return '<td class="day-cell col-none"><div class="day-head">NO DATA</div><div class="driver-line">No model sent values for this day</div></td>';
   return `<td class="day-cell col-${esc(d.colour)}"><div class="day-head">${esc(d.colour.toUpperCase())}</div>${
     lines.join("") || '<div class="driver-line">All hazards below Yellow</div>'

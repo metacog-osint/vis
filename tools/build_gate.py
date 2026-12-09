@@ -3,7 +3,11 @@ prints the completed_at of the build job's deploy step if that step succeeded, e
 
 build.yml's gate job runs this over the newest completed runs, so a run whose deploy succeeded counts even when a
 later step (the private archive step) turned the job red. The fallback cron is then skipped as usual, and a red
-archive step does not cause a second full build."""
+archive step does not cause a second full build.
+
+"Commit history/" also runs after the deploy and is not read here: that step never fails the job (after three
+failed pushes it warns and ends), so its outcome says nothing. A run whose history push failed still counts as a
+deploy, and the next build logs those changes from the last state on main."""
 from __future__ import annotations
 
 import json

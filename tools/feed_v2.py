@@ -4,8 +4,10 @@
 
 Emits:
 - 1 daily summary item (kind=observation, tier=routine)
-- 1 72-hour operational weather forecast per conflict zone (kind=forecast, tier=warning when the 72-hour stoplight
-  is Amber or Red with ensemble probability >= 0.45, else tier=routine), with ICD 203 likelihood term, confidence
+- 1 72-hour operational weather forecast per forecast point (kind=forecast, tier=warning when the 72-hour stoplight
+  is Amber or Red, two models supply the hazard and the grid cell was checked, else tier=routine). The window is 72
+  hours from the first scored hour: the first three UTC day rows plus the forecast file's `window_end` (the part of
+  the fourth UTC day inside those 72 hours). Each item carries its ICD 203 likelihood term, confidence
   chip from tic_doctrine.confidence, competing hypotheses, and an objective resolution rule against the zone's ICAO
   METAR / SYNOP station.
 """
@@ -25,7 +27,7 @@ import verify  # noqa: E402  (the resolution rule states verify's own test)
 import gefs  # noqa: E402  (the ceiling source's limits)
 
 SITE = "https://vis.theintelligence.company"
-METHOD = "vis-ensemble-1.1"
+METHOD = "vis-ensemble-1.2"
 LANGUAGE_KEY = "https://github.com/metacog-osint/tic-doctrine/blob/main/docs/language-key.md"
 DOCTRINE = ROOT / "doctrine"
 CONTRACT_REV = "2.2"  # feed contract revision 2.2; last_change is filled by the kit's history step
@@ -95,17 +97,34 @@ def _ncf_for_hazard(hid: str) -> list[str]:
 _COUNT = {2: "two", 3: "three", 4: "four"}
 
 
-def _steps(hdef: dict, day_str: str, day_from: str | None = None) -> str:
+def _hhmm(ts: str | None) -> str | None:
+    return ts[11:16] if ts and len(ts) >= 16 and ts[11:16] != "00:00" else None
+
+
+def _when(day_str: str, day_from: str | None = None, day_until: str | None = None) -> str:
+    """The scored part of a UTC day: all of it, from the build hour (day 0), or up to the window's end."""
+    start, end = _hhmm(day_from), _hhmm(day_until)
+    if start:
+        return f"from {start} on {day_str} UTC"
+    if end:
+        return f"before {end} on {day_str} UTC"
+    return f"on {day_str} UTC"
+
+
+def _steps(hdef: dict, day_str: str, day_from: str | None = None, day_until: str | None = None,
+           carry: bool = True) -> str:
     """The persistence the forecast counts and tools/verify.py scores: `min_steps` consecutive 3-hourly model steps
-    (00, 03 ... 21 UTC) in the UTC day, from the first scored step when the day's window opens after 00 UTC."""
+    (00, 03 ... 21 UTC), from the first scored step when the day's window opens after 00 UTC. With `carry` (the
+    forecast file's `carry_across_00z`) the first step falls in the UTC day and the run may finish on the next
+    day's 00 UTC step; without it the whole run sits in the day."""
     n = hdef.get("min_steps", 1)
     h = verify.STEP_H
     marks = f"00, {h:02d} ... {24 - h:02d} UTC"
-    start = day_from[11:16] if day_from and len(day_from) >= 16 and day_from[11:16] != "00:00" else None
-    when = f"from {start} on {day_str} UTC" if start else f"on {day_str} UTC"
+    when = _when(day_str, day_from, day_until)
     if n <= 1:
         return f"at any {h}-hourly step ({marks}) {when}"
-    return f"on {_COUNT.get(n, str(n))} consecutive {h}-hourly steps ({marks}) {when}"
+    first = ", the first of them" if carry else ""
+    return f"on {_COUNT.get(n, str(n))} consecutive {h}-hourly steps ({marks}){first} {when}"
 
 
 def ceiling_limits(forecast_doc: dict) -> str:
@@ -143,12 +162,12 @@ def _metar_element(hdef: dict, level: str) -> str:
 
 
 def _resolution_rule(station: str, icao: str, hdef: dict, level: str, day_str: str,
-                     day_from: str | None = None) -> str:
+                     day_from: str | None = None, day_until: str | None = None, carry: bool = True) -> str:
     """The rule a forecast is resolved by: for the hazards tools/verify.py scores, exactly its test (the report nearest
     each 3-hourly step, the persistence the forecast used, and when the answer is No or unresolved); for the others,
     the event in station terms and why Vis does not score it from METARs."""
     thr = hdef[level]
-    steps = _steps(hdef, day_str, day_from)
+    steps = _steps(hdef, day_str, day_from, day_until, carry)
     if hdef["id"] in verify.SCORED:
         return (f"Yes if the {icao} ({station}) METAR nearest each step, within {verify.NEAR_MIN} minutes, reports "
                 f"{_metar_element(hdef, level)} {steps}. No if reports cover at least "
@@ -163,7 +182,7 @@ def _resolution_rule(station: str, icao: str, hdef: dict, level: str, day_str: s
         return f"Yes if METARs from {icao} ({station}) report {layers} cloud below 10,000 ft {steps}.{tail}"
     if hdef["agg"] == "sum":
         return (f"Yes if ICAO station {icao} ({station}) records {hdef['name'].lower()} >= {thr:g} {hdef['unit']} "
-                f"on {day_str} UTC.{tail}")
+                f"{_when(day_str, day_from, day_until)}.{tail}")
     if hdef["agg"] == "joint":
         w = hdef["with"]
         return (f"Yes if ICAO station {icao} ({station}) reports 2 m temperature <= {thr:g} C with precipitation "
@@ -177,10 +196,34 @@ def _whole_utc(ts: str) -> str:
 
 
 def forecast_period(days: list[dict]) -> dict:
-    """Contract 2.1 event times of a forecast: the period it covers, from the first scored hour to the last day's end."""
-    first = days[0]
+    """Contract 2.1 event times of a forecast: the period it covers, from the first scored hour to the last day's
+    end, or to the last second before `until` when the last part is cut at the window's end."""
+    first, last = days[0], days[-1]
     start = _whole_utc(first["from"]) if first.get("from") else f"{first['day']}T00:00:00Z"
-    return {"event_start": start, "event_end": f"{days[-1]['day']}T23:59:59Z"}
+    if last.get("until"):
+        end = datetime.strptime(_whole_utc(last["until"]), "%Y-%m-%dT%H:%M:%SZ") - timedelta(seconds=1)
+        return {"event_start": start, "event_end": end.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    return {"event_start": start, "event_end": f"{last['day']}T23:59:59Z"}
+
+
+def known_at(day: dict, carry: bool = True) -> str:
+    """When a day's outcome is known: the end of the UTC day, or, for the part cut at the window's end, the last
+    step its rule reads (with `carry`, the first 3-hourly step at or after the cut)."""
+    if not day.get("until"):
+        return f"{day['day']}T23:59:59Z"
+    t = datetime.strptime(_whole_utc(day["until"]), "%Y-%m-%dT%H:%M:%SZ")
+    if carry:
+        t += timedelta(hours=(-t.hour) % verify.STEP_H)
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def window_days(zone: dict) -> list[dict]:
+    """The parts of a point's 72-hour window: its first three UTC day rows and, when day 0 opened after 00 UTC,
+    `window_end`, the hours of the fourth day up to 72 hours from the first scored hour."""
+    days = list(zone.get("days", [])[:3])
+    if zone.get("window_end") and len(days) == 3:
+        days.append(zone["window_end"])
+    return days
 
 
 def feed_health(forecast_doc: dict, generated: str) -> dict:
@@ -237,6 +280,7 @@ def build_feed(forecast_doc: dict) -> dict:
     sources_all.append({**SRC_ASTRO, "accessed_at": generated})
     members_used = forecast_doc.get("members_used") or 82
     left_out = [m for m in forecast_doc.get("models", []) if not m.get("used", True)]
+    carry = bool(forecast_doc.get("carry_across_00z"))
 
     feats = []
     no_data = []   # points with no model data in the 72-hour window: listed in `dropped`, never left out unseen
@@ -247,7 +291,7 @@ def build_feed(forecast_doc: dict) -> dict:
         zone_id = z.get("zone_id", z["id"])
         alternate = z.get("role") == "alternate"
         all_zones.add(zone_id)
-        days_72h = z.get("days", [])[:3]
+        days_72h = window_days(z)
         if not days_72h or not any(d.get("hazards") for d in days_72h):
             no_data.append({"id": f"vis:{day0}:zone:{z['id']}",
                             "errors": ["no data: no model sent values for this point in the 72-hour window"]})
@@ -295,10 +339,10 @@ def build_feed(forecast_doc: dict) -> dict:
         peak_day = best_day["day"]
         # The item forecasts its whole 72-hour window (event_start to event_end), so its information holds until the
         # window ends; the next build replaces it before then. The probability, the resolution rule and known_at stay
-        # on the driving day.
+        # on the driving day (or the driving part of the fourth day, which ends with the window).
         period = forecast_period(days_72h)
         valid_until = period["event_end"]
-        known_at = f"{peak_day}T23:59:59Z"
+        known = known_at(best_day, carry)
         resolve_dt = (datetime.strptime(peak_day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%dT12:00:00Z")
         tonight = days_72h[0].get("night") or {}
         sun0 = days_72h[0].get("sun") or {}
@@ -384,9 +428,10 @@ def build_feed(forecast_doc: dict) -> dict:
                 },
             ],
             "resolution": {
-                "rule": _resolution_rule(station, icao, hdef, level, peak_day, best_day.get("from")),
+                "rule": _resolution_rule(station, icao, hdef, level, peak_day, best_day.get("from"),
+                                         best_day.get("until"), carry),
                 "source": f"NOAA Aviation Weather Center METAR / SYNOP archive for {icao} (https://aviationweather.gov/data/metar/?ids={icao})",
-                "known_at": known_at,
+                "known_at": known,
                 "resolve_by": resolve_dt,
             },
             "sources": sources_all,
@@ -399,6 +444,7 @@ def build_feed(forecast_doc: dict) -> dict:
                 "driver_hazard": best_hid,
                 "driver_day": peak_day,
                 "driver_day_from": best_day.get("from"),
+                "driver_day_until": best_day.get("until"),
                 "driver_day_hours": best_day.get("hours", 24),
                 "models_for_hazard": models_n,
                 "ensemble_members": best_hval["members"],
