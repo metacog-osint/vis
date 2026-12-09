@@ -4,10 +4,12 @@
 
 The map draws imagery straight from open tile services, so nothing is stored or proxied here:
 
-- NASA GIBS (WMTS, EPSG:3857): GOES-East, GOES-West and Himawari imagery, IMERG precipitation and VIIRS daily
-  aerosol. Each layer keeps its source's terms (NOAA GOES public domain; JMA Himawari, JMA's Public Data License with
-  the source cited; NASA IMERG and VIIRS CC0); GIBS asks for an acknowledgement (shown on the map). The lightning
-  product also asks GIBS for GOES GLM layers, which GIBS did not list when read on 27 Nov 2026.
+- NASA GIBS (WMTS, EPSG:3857): GOES-East, GOES-West and Himawari imagery, IMERG precipitation, VIIRS daily
+  aerosol and the VIIRS day/night band (NASA Black Marble: the night's radiance as the sensor saw it, and the
+  gap-filled, moonlight-corrected night lights). Each layer keeps its source's terms (NOAA GOES public domain; JMA
+  Himawari, JMA's Public Data License with the source cited; NASA IMERG and VIIRS CC0); GIBS asks for an
+  acknowledgement (shown on the map). The lightning product also asks GIBS for GOES GLM layers, which GIBS did not
+  list when read on 27 Nov 2026.
 - EUMETSAT EUMETView (WMS): Meteosat Third Generation (0 degrees) imagery and Lightning Imager flash area, which
   fill Europe, Africa and the Middle East. EUMETSAT data policy: WMS visualisations are free and unrestricted under
   CC BY 4.0, credited "Contains modified EUMETSAT Meteosat data <year>".
@@ -143,6 +145,22 @@ PRODUCTS = [
          "global": ("gibs", ["VIIRS_NOAA20_AOD_Deep_Blue_Land_Ocean", "VIIRS_NOAA21_AOD_Deep_Blue_Land_Ocean",
                              "VIIRS_SNPP_AOD_Deep_Blue_Land_Ocean", "MODIS_Combined_Value_Added_AOD"]),
      }},
+    # NASA Black Marble, from the VIIRS day/night band (one night-time pass a day, about 01:30 local time). GIBS
+    # lists both as daily layers; read on 9 Dec 2026 the NOAA-20 at-sensor layer ran to that day and the gap-filled
+    # one to the day before, and the Suomi NPP layers had stopped on 2 Nov 2026, so NOAA-20 and NOAA-21 come first.
+    {"id": "nightband", "name": "Night band (daily)", "group": "imagery", "frames": 1,
+     "note": "What the VIIRS day/night band saw on its night pass, about 01:30 local time, on the date shown (NASA Black Marble, radiance at the sensor): city lights, gas flares, fires and fishing fleets, and cloud and snow lit by the moon. Cloud blurs or hides the lights under it, and near new moon the cloud itself is hard to see. This is measured light, a day or so old; “Tonight’s light” in each point’s row is computed from the sun and moon.",
+     "sectors": {
+         "global": ("gibs", ["VIIRS_NOAA20_DayNightBand_At_Sensor_Radiance", "VIIRS_NOAA21_DayNightBand_At_Sensor_Radiance",
+                             "VIIRS_SNPP_DayNightBand_At_Sensor_Radiance"]),
+     }},
+    {"id": "nightlights", "name": "Night lights (gap-filled)", "group": "imagery", "frames": 1,
+     "note": "Lights on the ground with moonlight and the atmosphere taken out (NASA Black Marble, daily): towns, roads, flares and fires. Where cloud hid the ground, the most recent clear night is shown instead, so a place that went dark under cloud can still look lit. Runs about two days behind.",
+     "sectors": {
+         "global": ("gibs", ["VIIRS_NOAA20_GapFilled_BRDF_Corrected_DayNightBand_Radiance",
+                             "VIIRS_NOAA21_GapFilled_BRDF_Corrected_DayNightBand_Radiance",
+                             "VIIRS_SNPP_GapFilled_BRDF_Corrected_DayNightBand_Radiance"]),
+     }},
     {"id": "precip", "name": "Precipitation (IMERG)", "group": "imagery",
      "note": "NASA IMERG precipitation rate, every 30 minutes, from microwave and infrared satellites. It runs hours behind real time.",
      "sectors": {
@@ -190,6 +208,7 @@ GIBS_SUPPLIERS = (
     (r"IMERG_[\w.]+", "NASA GPM IMERG"),
     (r"VIIRS_[\w.]+_AOD_[\w.]+", "NASA VIIRS daily aerosol"),
     (r"MODIS_[\w.]*AOD[\w.]*", "NASA MODIS daily aerosol"),
+    (r"VIIRS_[\w.]+_DayNightBand_[\w.]+", "NASA VIIRS day/night band (Black Marble)"),
 )
 # The part of site/index.html's Sources list that names the GIBS suppliers (tools/build_site.py writes it).
 PAGE_SPAN = re.compile(r'(<span id="wx-gibs-layers">).*?(</span>)', re.S)

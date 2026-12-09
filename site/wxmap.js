@@ -96,6 +96,14 @@ const layerTime = (l, t) => {
   return l.step_s >= 86400 ? iso.slice(0, 10) : iso;   // daily layers take a date
 };
 
+// A frame's label. A daily layer's frame is a UTC date, not a moment: it names that day, because the reader's own
+// zone would turn 00:00 UTC into the evening before.
+function frameLabel(layers, t) {
+  if (!layers.length || Math.max(...layers.map((l) => l.step_s)) < 86400) return fmt(t);
+  const day = new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return `${day} (UTC day)`;
+}
+
 // A forecast point's outlook for the current UTC day: the day row whose date is today's UTC date, never simply the
 // first row (after 00:00 UTC the first row of the evening's forecast is yesterday). No row: colour "none".
 function pointOutlook(z, now = Date.now()) {
@@ -417,7 +425,7 @@ class WxMap {
     this.idx = i;
     this.frames.forEach((f, j) => f.layers.forEach((ly) => ly.setOpacity(j === i ? (ly.options.pane === "wx-img" ? 0.92 : 1) : 0)));
     const f = this.frames[i];
-    $("wx-time").textContent = f ? `${fmt(f.t)}${i === this.frames.length - 1 ? " · newest" : ""}` : "–";
+    $("wx-time").textContent = f ? `${frameLabel(this.product?.layers || [], f.t)}${i === this.frames.length - 1 ? " · newest" : ""}` : "–";
     $("wx-frame").value = String(i);
     const lines = [
       ...this.fixed.map((x) => `${x.o.name}: its own newest ${x.t1 - x.t0 > 60000 ? `scans, ${fmt(x.t0)} to ${fmtTime(x.t1)}` : `scan, ${fmt(x.t0)}`}${this.frames.length > 1 ? ", the same in every frame" : ""}`),
@@ -585,4 +593,4 @@ if (opener) {
   }, { once: true });
 }
 
-export { timeline, newestTime, oldestTime, overlayTime, pointOutlook, sampler, snowRings };
+export { timeline, newestTime, oldestTime, overlayTime, frameLabel, pointOutlook, sampler, snowRings };
