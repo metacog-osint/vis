@@ -1,7 +1,7 @@
 // View-time checks for site/wxmap.js, run by tests/test_vis.py when Node is installed: the points' outlook day and
 // each overlay's time come from the reader's clock and what each service keeps, not from the build.
 import assert from "node:assert/strict";
-import { newestTime, oldestTime, overlayTime, pointOutlook, timeline } from "../site/wxmap.js";
+import { frameLabel, newestTime, oldestTime, overlayTime, pointOutlook, timeline } from "../site/wxmap.js";
 
 const at = (s) => Date.parse(s);
 const iso = (ms) => (ms === null ? null : new Date(ms).toISOString().slice(0, 19) + "Z");
@@ -61,5 +61,13 @@ assert.equal(overlayTime(slow, newestTime(slow, now) + 600 * 1000, now), newestT
 
 // A layer with no record of what it keeps (an older wxmap.json) is never cut off at the old end.
 assert.equal(oldestTime({ step_s: 600, lag_s: 0 }, now), -Infinity);
+
+// A daily layer (the night band, night lights, daily aerosol) is asked for one step behind its newest date, and its
+// frame is named as that UTC day: west of Greenwich, 00:00 UTC as a local time would read as the day before.
+const night = { step_s: 86400, lag_s: 81000 };                       // latest 9 Dec 00:00Z, read at 22:30Z
+const nightT = newestTime(night, at("2026-12-09T22:30:00Z"));
+assert.equal(iso(nightT), "2026-12-08T00:00:00Z");
+assert.equal(frameLabel([night], nightT), "8 Dec 2026 (UTC day)");
+assert.ok(!frameLabel([ir], at("2026-12-09T22:30:00Z")).includes("UTC day"));
 
 console.log("wxmap view-time checks: ok");

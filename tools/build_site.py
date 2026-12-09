@@ -100,7 +100,7 @@ INDEX_HTML = """<!doctype html>
         <ul id="wx-overlay-notes" class="small wx-notes" hidden></ul>
         <p id="wx-status" class="small wx-status" role="status" hidden></p>
       </div>
-      <p class="small wx-foot">The map loads only when you open it (about 2 MB of imagery); a loop loads only when you press Play. What it shows was measured, then reached the map later: NASA’s GOES and Himawari imagery about an hour after the scan, Meteosat about 30 minutes, radar a few minutes, IMERG precipitation several hours. Each frame names its own time. Jet stream, snow, smoke and hail come from the last site build. Not for flight planning.</p>
+      <p class="small wx-foot">The map loads only when you open it (about 2 MB of imagery); a loop loads only when you press Play. What it shows was measured, then reached the map later: NASA’s GOES and Himawari imagery about an hour after the scan, Meteosat about 30 minutes, radar a few minutes, IMERG precipitation several hours, the night band and night lights a day or two. Each frame names its own time. Jet stream, snow, smoke and hail come from the last site build. Not for flight planning.</p>
     </section>
 
     <section class="legend-bar" aria-label="Colour key">

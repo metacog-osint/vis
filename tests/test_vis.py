@@ -842,6 +842,42 @@ class WxMapTests(unittest.TestCase):
         self.assertEqual(why[("ir", "iodc")], "no eumetview layer matched")
         self.assertIn("Contains modified EUMETSAT Meteosat data 2026", [c["text"] for c in doc["credits"]])
 
+    def test_night_light_products_resolve_as_single_daily_frames(self):
+        def layer(name, values):
+            return (f'<Layer><ows:Identifier>{name}</ows:Identifier><Dimension><ows:Identifier>Time</ows:Identifier>'
+                    + "".join(f"<Value>{v}</Value>" for v in values) + '</Dimension><TileMatrixSetLink><TileMatrixSet>'
+                    'GoogleMapsCompatible_Level8</TileMatrixSet></TileMatrixSetLink><ResourceURL format="image/png" '
+                    f'resourceType="tile" template="https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/{name}/default/'
+                    '{Time}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png"/></Layer>')
+        caps = ('<Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1">'
+                '<Contents>'
+                + layer("VIIRS_NOAA20_DayNightBand_At_Sensor_Radiance", ["2024-03-25/2026-11-22/P1D"])
+                + layer("VIIRS_SNPP_DayNightBand_At_Sensor_Radiance", ["2020-11-18/2026-11-02/P1D"])
+                # The gap-filled layer lists several spans (days with no data are left out); NOAA-20's is absent
+                # here, so the next candidate is taken.
+                + layer("VIIRS_NOAA21_GapFilled_BRDF_Corrected_DayNightBand_Radiance",
+                        ["2023-02-10/2023-09-29/P1D", "2023-10-01/2026-11-21/P1D"])
+                + '<TileMatrixSet><ows:Identifier>GoogleMapsCompatible_Level8</ows:Identifier><TileMatrix>'
+                  '<ows:Identifier>8</ows:Identifier></TileMatrix></TileMatrixSet></Contents></Capabilities>')
+        doc = wxmap.build_manifest(wxmap.gibs_layers(caps.encode("utf-8")), None, now=self.NOW)
+        by = {p["id"]: p for p in doc["products"]}
+        band, lights = by["nightband"], by["nightlights"]
+        for p in (band, lights):
+            self.assertEqual((p["group"], p["frames"], len(p["layers"])), ("imagery", 1, 1))
+            self.assertEqual((p["layers"][0]["sector"], p["layers"][0]["step_s"], p["layers"][0]["max_zoom"]),
+                             ("global", 86400, 8))
+        self.assertEqual(band["layers"][0]["name"], "VIIRS_NOAA20_DayNightBand_At_Sensor_Radiance")
+        self.assertEqual(band["layers"][0]["latest"], "2026-11-22T00:00:00Z")
+        self.assertEqual(lights["layers"][0]["name"], "VIIRS_NOAA21_GapFilled_BRDF_Corrected_DayNightBand_Radiance")
+        self.assertEqual((lights["layers"][0]["first"], lights["layers"][0]["latest"]),
+                         ("2023-02-10T00:00:00Z", "2026-11-21T00:00:00Z"))
+        self.assertEqual(doc["gibs_suppliers"], ["NASA VIIRS day/night band (Black Marble)"])
+        self.assertIn("NASA VIIRS day/night band (Black Marble)", doc["credits"][0]["text"])
+        # Both notes say what the layer is not: the band is measured, not tonight's computed light, and the
+        # gap-filled lights can show an earlier clear night.
+        self.assertIn("computed from the sun and moon", band["note"])
+        self.assertIn("most recent clear night", lights["note"])
+
     def test_manifest_without_services_is_not_ok_and_never_raises(self):
         doc = wxmap.build_manifest(None, None, now=self.NOW)
         self.assertFalse(doc["ok"])
