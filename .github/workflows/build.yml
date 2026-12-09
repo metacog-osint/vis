@@ -1,5 +1,5 @@
 name: build
-# Twice a day after the 00Z and 12Z ensembles reach Open-Meteo, and on every push to main: tests, the forecast, the
+# Twice a day, and on every push to main: tests, the forecast (each model's newest run on Open-Meteo), the
 # feed and site, a kit lint of the feed, then a deploy of site/ to Cloudflare Pages (project vis). Needs repo secrets
 # CLOUDFLARE_PAGES_TOKEN and CLOUDFLARE_ACCOUNT_ID; without them everything runs except the deploy.
 #
@@ -64,7 +64,12 @@ jobs:
     permissions:
       contents: write  # the history step commits history/log, history/state.json and history/verify to main
     steps:
+      # The job's token can write to main, and later steps run code from outside this repository (pip's eccodes,
+      # npx's wrangler). So the checkout leaves no token in .git/config, and only the "Commit history/" step is
+      # handed one, in its environment. Fetches of this public repository need none.
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - name: Tests
@@ -189,7 +194,16 @@ jobs:
           done
           echo "::error::Cloudflare Pages deploy failed three times"; exit 1
       - name: Commit history/
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # The checkout kept no credentials, so git gets the token for this step only, through its environment
+          # (GIT_CONFIG_*): it is never written to .git/config and never appears on a command line.
+          basic=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
           git config user.name "vis-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           stamp="history: $(date -u +%Y-%m-%dT%H:%MZ)"

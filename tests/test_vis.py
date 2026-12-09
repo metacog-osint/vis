@@ -251,7 +251,8 @@ class VisTests(unittest.TestCase):
                 rule = feed_v2._resolution_rule("Kyiv Boryspil", "UKBB", h, lvl, "2026-11-28")
                 self.assertNotIn("hours", rule, (h["id"], rule))
                 if h.get("min_steps") == 2:
-                    self.assertIn("on two consecutive 3-hourly steps (00, 03 ... 21 UTC) on 2026-11-28 UTC", rule)
+                    self.assertIn("on two consecutive 3-hourly steps (00, 03 ... 21 UTC), the first of them on "
+                                  "2026-11-28 UTC", rule)
                 if h["id"] in verify.SCORED:
                     self.assertIn(f"within {verify.NEAR_MIN} minutes", rule)
                     self.assertIn("otherwise unresolved", rule)
@@ -264,8 +265,11 @@ class VisTests(unittest.TestCase):
                       feed_v2._resolution_rule("Kyiv Boryspil", "UKBB", wind, "amber", "2026-11-28"))
         # Day 0 opens at the build hour: the rule counts only the steps from there, as verify does.
         rule = feed_v2._resolution_rule("Kyiv Boryspil", "UKBB", wind, "amber", "2026-11-27", "2026-11-27T03:00Z")
-        self.assertIn("from 03:00 on 2026-11-27 UTC", rule)
+        self.assertIn("the first of them from 03:00 on 2026-11-27 UTC", rule)
         self.assertEqual(verify.steps_for("2026-11-27", "2026-11-27T03:00Z")[0].hour, 3)
+        # A forecast file from before runs carried across 00 UTC keeps the rule it was scored by.
+        self.assertIn("steps (00, 03 ... 21 UTC) on 2026-11-28 UTC",
+                      feed_v2._resolution_rule("Kyiv Boryspil", "UKBB", wind, "amber", "2026-11-28", carry=False))
         ceiling = next(h for h in forecast.HAZARDS if h["id"] == "ceiling")
         self.assertIn("at or below 305 m (1,000 ft or lower in the report's 100 ft steps) above the aerodrome",
                       feed_v2._resolution_rule("Kyiv Boryspil", "UKBB", ceiling, "amber", "2026-11-28"))
@@ -383,6 +387,97 @@ class VisTests(unittest.TestCase):
         self.assertEqual(after[0]["colour"], "green")
         self.assertEqual((after[1]["hours"], len(after)), (24, 3))
 
+    @staticmethod
+    def _gusts(model, hours, value=70.0):
+        for k in model["hourly"]:
+            if k.startswith("wind_gusts_10m"):
+                for h in hours:
+                    model["hourly"][k][h] = value
+        return model
+
+    def test_evening_build_today_shows_a_hazard_and_runs_cross_00z(self):
+        # A gale on every member at every hour. The 20:25 UTC build has one model step left in the day (21Z). The
+        # run finishes on the next day's 00Z step, so today is Red; it used to read Green at 0%.
+        gale = _synthetic_model(hours=72, members=4, gust=120.0)
+        evening = datetime(2026, 11, 1, 20, 25, tzinfo=timezone.utc)
+        d0 = forecast.score_zone_days([gale, gale], days=3, now=evening)[0]
+        self.assertEqual((d0["from"], d0["hours"], d0["colour"]), ("2026-11-01T20:00Z", 4, "red"))
+        self.assertEqual(d0["hazards"]["wind"]["p_red"], 1.0)
+        # 21Z and the next day's 00Z only: the run counts for the day its first step falls in, and only there.
+        m = self._gusts(_synthetic_model(hours=72, members=4, gust=25.0), (21, 24))
+        self.assertEqual([d["hazards"]["wind"]["amber_hits"] for d in forecast.score_zone_days([m, m], days=3)],
+                         [8, 0, 0])
+        self.assertEqual(forecast.score_zone_days([m, m], days=3, now=evening)[0]["colour"], "amber")
+        # The last day of the data has no later step to finish on: 21Z alone is one step, and nothing past the end
+        # of the data is read.
+        last = self._gusts(_synthetic_model(hours=24, members=4, gust=25.0), (21,))
+        self.assertEqual(forecast.score_zone_days([last, last], days=1)[0]["hazards"]["wind"]["amber_hits"], 0)
+        self.assertTrue(forecast.build_forecast_doc(forecast.load_zones()[:1], {"ncep_gefs025": [gale]}, days=3,
+                                                    generated_at="2026-11-01T20:25:00Z")["carry_across_00z"])
+
+    def test_a_first_day_too_short_to_judge_is_grey_never_green(self):
+        # 22:10 UTC: no model step is left in the day, so nothing can be judged. Grey, with no hazards; not Green.
+        gale = _synthetic_model(hours=72, members=4, gust=120.0)
+        days = forecast.score_zone_days([gale, gale], days=3, now=datetime(2026, 11, 1, 22, 10, tzinfo=timezone.utc))
+        self.assertEqual((days[0]["hours"], days[0]["colour"], days[0].get("short"), days[0]["hazards"]),
+                         (2, "none", True, {}))
+        self.assertEqual((days[1]["colour"], days[1].get("short")), ("red", None))
+        self.assertEqual(verify.steps_for("2026-11-01", days[0]["from"]), [])
+        # The feed forecasts the point from the days that can be judged, and the page says why today is grey.
+        doc = forecast.build_forecast_doc(forecast.load_zones()[:1], {"ncep_gefs025": [gale], "ecmwf_ifs025": [gale]},
+                                          days=3, generated_at="2026-11-01T22:10:00Z")
+        fc = feed_v2.build_feed(doc)
+        self.assertEqual(fc["dropped"], [])
+        item = [f["properties"] for f in fc["features"] if f["properties"]["kind"] == "forecast"][0]
+        self.assertEqual((item["measures"]["stoplight_72h"], item["measures"]["driver_day"]), ("red", "2026-11-02"))
+        self.assertIn("if (d.short) return", build_site.VIS_JS)
+        self.assertLess(build_site.VIS_JS.index("if (d.short) return"), build_site.VIS_JS.index("NO DATA"))
+        self.assertIn("TOO SHORT", build_site.VIS_JS)
+
+    def test_feed_window_is_72_hours_from_the_first_scored_hour(self):
+        zones = forecast.load_zones()[:1]
+        ok = {"cell": "land", "lat": 50.25, "lon": 31.0, "cell_elevation_m": 120.0, "station_elevation_m": 127.0,
+              "diff_m": -7.0, "ok": True}
+        gen = "2026-11-01T08:25:00Z"
+
+        def doc(model, at=gen):
+            return forecast.build_forecast_doc(zones, {"ncep_gefs025": [model], "ecmwf_ifs025": [model]}, days=7,
+                                               generated_at=at, grids=[ok])
+
+        def item(d):
+            fc = feed_v2.build_feed(d)
+            self.assertEqual(fc["dropped"], [])
+            return [f["properties"] for f in fc["features"] if f["properties"]["kind"] == "forecast"][0]
+
+        calm = _synthetic_model(hours=168, members=4, gust=25.0)
+        d = doc(calm)
+        end = d["zones"][0]["window_end"]
+        self.assertEqual((end["day"], end["from"], end["until"], end["hours"]),
+                         ("2026-11-04", "2026-11-04T00:00Z", "2026-11-04T08:00Z", 8))
+        p = item(d)
+        # Three day rows from 08:00 are 64 hours; with the fourth day's first 8 hours the window is the 72 it names.
+        self.assertEqual((p["event_start"], p["event_end"]), ("2026-11-01T08:00:00Z", "2026-11-04T07:59:59Z"))
+        self.assertEqual(p["valid_until"], p["event_end"])
+        self.assertEqual(p["method_version"], "vis-ensemble-1.2")
+        # A gale on the fourth day's 03Z and 06Z steps is inside the window and drives the item.
+        p = item(doc(self._gusts(_synthetic_model(hours=168, members=4, gust=25.0), (75, 78))))
+        self.assertEqual((p["measures"]["stoplight_72h"], p["measures"]["driver_day"], p["measures"]["driver_day_until"],
+                          p["tier"]), ("amber", "2026-11-04", "2026-11-04T08:00Z", "warning"))
+        self.assertIn("the first of them before 08:00 on 2026-11-04 UTC", p["resolution"]["rule"])
+        self.assertEqual(p["resolution"]["known_at"], "2026-11-04T09:00:00Z")   # the step that can finish a 06Z run
+        self.assertLessEqual(p["resolution"]["known_at"], p["resolution"]["resolve_by"])
+        # A run that begins inside the window (06Z) and finishes just after it (09Z) counts.
+        p = item(doc(self._gusts(_synthetic_model(hours=168, members=4, gust=25.0), (78, 81))))
+        self.assertEqual(p["measures"]["stoplight_72h"], "amber")
+        # One that begins after the 72 hours (12Z and 15Z) is outside the window, though its day row shows it.
+        late = doc(self._gusts(_synthetic_model(hours=168, members=4, gust=25.0), (84, 87)))
+        self.assertEqual(late["zones"][0]["days"][3]["colour"], "amber")
+        self.assertEqual(item(late)["measures"]["stoplight_72h"], "green")
+        # A build in the first hour of the UTC day: three whole days are the 72 hours, and nothing is added.
+        whole = doc(calm, "2026-11-01T00:10:00Z")
+        self.assertIsNone(whole["zones"][0]["window_end"])
+        self.assertEqual(item(whole)["event_end"], "2026-11-03T23:59:59Z")
+
     def test_confidence_counts_only_models_that_supply_the_hazard(self):
         # Visibility below 1 km in every member of one model, while the other model has no visibility series.
         zones = forecast.load_zones()[:1]
@@ -494,6 +589,64 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(why, "a hit sits next to a missing report")
         steps = verify.steps_for("2026-11-20", None)
         self.assertEqual(verify.resolve_level(self.HZ["wind"], 65.0, steps, [])[3], "no reports from the station")
+
+    def test_a_run_begun_at_21z_finishes_on_the_next_days_00z_when_the_forecast_carried(self):
+        hz, day = self.HZ["wind"], "2026-11-20"
+        steps, more = verify.steps_for(day, None), verify.carried_steps(day, 1)
+        self.assertEqual([s.strftime("%d %H") for s in more], ["21 00"])
+
+        def reps(vals):   # gusts in knots at the day's eight steps, then at the next day's 00Z
+            return [self.rep(s.strftime("%Y-%m-%dT%H:%M:%SZ"), wgst_kt=v) for s, v in zip(steps + more, vals)
+                    if v is not None]
+
+        straddle = reps([5] * 7 + [40, 40])
+        self.assertEqual(verify.resolve_level(hz, 65.0, steps, straddle)[0], 0)         # a file scored inside the day
+        self.assertEqual(verify.resolve_level(hz, 65.0, steps, straddle, more)[0], 1)   # a file that carried the run
+        # The next day's 00Z alone begins nothing on this day; a 21Z hit beside a missing 00Z is unresolved.
+        self.assertEqual(verify.resolve_level(hz, 65.0, steps, reps([5] * 8 + [40]), more)[0], 0)
+        o, _, _, why = verify.resolve_level(hz, 65.0, steps, reps([5] * 7 + [40, None]), more)
+        self.assertEqual((o, why), (None, "a hit sits next to a missing report"))
+        # An evening build's day 0 holds one step: unresolvable inside the day, resolved with the carried step.
+        eve = verify.steps_for(day, "2026-11-20T20:00Z")
+        self.assertEqual(len(eve), 1)
+        self.assertEqual(verify.resolve_level(hz, 65.0, eve, straddle)[3], "window shorter than the persistence rule")
+        self.assertEqual(verify.resolve_level(hz, 65.0, eve, straddle, more)[:2], (1, 1))
+        self.assertEqual(verify.resolve_level(hz, 65.0, eve, reps([5] * 9), more)[0], 0)
+        self.assertEqual(verify.resolve_level(hz, 65.0, [], straddle, more)[3],
+                         "window shorter than the persistence rule")
+
+    def test_each_forecast_file_is_resolved_by_its_own_run_rule(self):
+        # Two builds forecast the same point, day and window; only the second carried runs across 00 UTC. The
+        # station had a gale at 21Z and at the next day's 00Z: an event for the second file, not for the first.
+        import gzip
+        import tempfile
+        day, start = "2026-11-28", "2026-11-28T00:00Z"
+
+        def doc(gen, carry):
+            d = {"generated_at": gen, "hazards": forecast.HAZARDS,
+                 "zones": [{"id": "eyvi", "icao": "EYVI", "days": [{
+                     "day": day, "from": start, "hazards": {"wind": {"p_amber": 0.5, "p_red": 0.0, "members": 82}}}]}]}
+            if carry:
+                d["carry_across_00z"] = True
+            return d
+
+        with tempfile.TemporaryDirectory() as d:
+            fdir, mdir, vdir = Path(d) / "fc", Path(d) / "metar", Path(d) / "verify"
+            fdir.mkdir()
+            for name, body in (
+                    ("20261126T1800Z.forecast.gen-20261127T013200Z.json.gz", doc("2026-11-27T01:32:00Z", False)),
+                    ("20261127T0000Z.forecast.gen-20261127T032700Z.json.gz", doc("2026-11-27T03:27:00Z", True))):
+                (fdir / name).write_bytes(gzip.compress(json.dumps(body).encode("utf-8")))
+            times = [f"{day}T{h:02d}:00:00Z" for h in range(0, 24, 3)] + ["2026-11-29T00:00:00Z"]
+            metar.append(mdir, [self.rep(t, icao="EYVI", wgst_kt=40 if t[11:13] in ("21", "00") and t > f"{day}T20" else 5)
+                                for t in times])
+            now = datetime(2026, 11, 29, 7, 0, tzinfo=timezone.utc)
+            obs, pairs = verify.resolve(fdir, mdir, vdir, now=now)
+            self.assertEqual([o.get("carry") for o in obs], [None, True])   # one line per run rule
+            self.assertEqual([p.get("carry") for p in pairs], [None, True])
+            got = {(r["forecast"][:13], r["level"]): r["outcome"] for r in verify.joined(vdir) if r["hazard"] == "wind"}
+            self.assertEqual((got[("20261126T1800", "amber")], got[("20261127T0000", "amber")]), (0, 1))
+            self.assertEqual(verify.resolve(fdir, mdir, vdir, now=now), ([], []))
 
     def test_score_counts_one_forecast_per_run_and_marks_small_samples(self):
         rows = []
