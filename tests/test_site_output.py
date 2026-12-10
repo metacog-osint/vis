@@ -199,6 +199,27 @@ class BuiltSiteTests(unittest.TestCase):
                            timeout=120)
         self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
 
+    def test_the_subscribable_feeds_are_valid_listed_and_linked(self):
+        from tic_doctrine import feeds
+        out = self.site / "feeds"
+        self.assertEqual(feeds.check_dir(out), [])
+        index = strict_json((out / "index.json").read_text(encoding="utf-8"))
+        paths = {f["path"] for f in index["feeds"]}
+        for p in ("feeds/feed.xml", "feeds/feed.json", "feeds/warnings.xml", "feeds/warnings.json"):
+            self.assertIn(p, paths)
+        for z in self.served["zones"]:     # a file for every point, written even when it has no item this run
+            self.assertIn(f"feeds/zone/{feeds.slug(z['id'])}.xml", paths)
+            self.assertIn(f"feeds/zone/{feeds.slug(z['id'])}.json", paths)
+        n = {f["path"]: f["entries"] for f in index["feeds"]}
+        items = self.feed["features"]
+        self.assertEqual(n["feeds/feed.xml"], min(len(items), feeds.LIMIT))
+        warned = [f for f in items if f["properties"].get("tier") == "warning"]
+        self.assertEqual(n["feeds/warnings.xml"], min(len(warned), feeds.LIMIT))
+        page = (self.site / "index.html").read_text(encoding="utf-8")
+        for href in ("feeds/feed.xml", "feeds/feed.json", "feeds/warnings.xml", "feeds/index.json"):
+            self.assertIn(f'href="{href}"', page)
+        self.assertIn('type="application/atom+xml" title="Vis: new items and level changes"', page)
+
 
 class MissingModelDataTests(unittest.TestCase):
     """A point for which no model sends any value (every member null). Its days must not read green (they take the

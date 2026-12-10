@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +37,9 @@ INDEX_HTML = """<!doctype html>
   <link rel="stylesheet" href="tic-fold.css">
   <link rel="stylesheet" href="style.css">
   <link rel="alternate" type="application/geo+json" title="Vis feed (GeoJSON)" href="data/feed.geojson">
+  <link rel="alternate" type="application/atom+xml" title="Vis: new items and level changes" href="feeds/feed.xml">
+  <link rel="alternate" type="application/feed+json" title="Vis: new items and level changes" href="feeds/feed.json">
+  <link rel="alternate" type="application/atom+xml" title="Vis: Amber and Red forecasts" href="feeds/warnings.xml">
   <link rel="stylesheet" href="locdetail.css">
 </head>
 <body>
@@ -210,6 +214,9 @@ INDEX_HTML = """<!doctype html>
       <a href="data/verification.json">Scores (JSON)</a>
       <a href="https://github.com/metacog-osint/vis/tree/main/history" rel="noopener">Observations and scored forecasts</a>
       <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a></nav>
+    <p class="subscribe">Subscribe: <a href="feeds/feed.xml">every new forecast and level change</a> (Atom;
+      <a href="feeds/feed.json">JSON Feed</a>), <a href="feeds/warnings.xml">Amber and Red forecasts only</a>, or one
+      point's own feed, listed in <a href="feeds/index.json">feeds/index.json</a>. Forecasts, not official warnings.</p>
   </footer>
 
   <script src="tic-time.js"></script>
@@ -1034,6 +1041,20 @@ def location_files(locations_doc: dict | None) -> dict[str, str]:
     return files
 
 
+def feed_files(fc: dict, forecast_doc: dict) -> dict[str, str]:
+    """Subscribable feeds (kit 0.6.36): Atom and JSON Feed of every item, one pair for the warnings (Amber or Red
+    forecasts sent to COP), and one per point (the third part of the item's subject_id, `vis:zone:<point>`), under
+    feeds/. A point's file is written even when it has no item this run, so a subscription never breaks."""
+    from tic_doctrine import feeds as tic_feeds
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "feeds"
+        tic_feeds.build(fc, out, site=feed_v2.SITE, title="Vis", by=[("zone", "id:3")],
+                        views=[("warnings", "tier", ["warning"])],
+                        known={"zone": [z["id"] for z in forecast_doc.get("zones") or []]})
+        return {f"feeds/{p.relative_to(out).as_posix()}": p.read_text(encoding="utf-8")
+                for p in sorted(out.rglob("*")) if p.is_file()}
+
+
 def build(forecast_doc: dict, out_dir: Path | None = None, verification: dict | None = None,
           locations_doc: dict | None = None, wxmap_doc: dict | None = None) -> dict[str, str]:
     """wxmap_doc is the site's data/wxmap.json when it exists; without it the Sources list points to that file,
@@ -1052,6 +1073,7 @@ def build(forecast_doc: dict, out_dir: Path | None = None, verification: dict | 
         "data/forecast.json": json.dumps(forecast_doc, ensure_ascii=False, indent=1) + "\n",
         "data/feed.geojson": json.dumps(fc, ensure_ascii=False, indent=1) + "\n",
         **location_files(locations_doc),
+        **feed_files(fc, forecast_doc),
     }
     if verification is not None:
         files["data/verification.json"] = json.dumps(verification, ensure_ascii=False, indent=1) + "\n"
