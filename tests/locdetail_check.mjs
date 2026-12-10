@@ -27,7 +27,7 @@ assert.equal(tafState(taf, at("2026-11-27T09:10:00Z")), "ended");
 assert.equal(tafState(null), "none");
 assert.equal(tafState({ raw: "TAF X" }), "ended"); // no validity: never shown as current
 
-// Model by model (ideas#919): the two models' 3-hourly series on one time axis; a step one model lacks is a gap.
+// Model by model: the two models' 3-hourly series on one time axis; a step one model lacks is a gap.
 const series = { ncep_gefs025: { temperature_2m: { time: ["2026-11-01T03:00Z", "2026-11-01T06:00Z"], p50: [1, 2] } },
   ecmwf_ifs025: { temperature_2m: { time: ["2026-11-01T06:00Z", "2026-11-01T09:00Z"], p50: [5, 6] } } };
 const axis = modelAxis(series);

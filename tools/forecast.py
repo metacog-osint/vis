@@ -531,7 +531,7 @@ def build_forecast_doc(zones, by_model, days=7, generated_at=None, runs=None, gr
     }
 
 
-# Model by model (ideas#919, item 4): each model's members kept apart, for the point pop-up's comparison charts.
+# Model by model: each model's members kept apart, for the point pop-up's comparison charts.
 # The hazard probabilities weight the two models equally; these series let a reader see where they part.
 SPREAD_SCHEMA = "vis-models/1"
 SPREAD_VARS = [

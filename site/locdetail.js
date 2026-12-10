@@ -364,7 +364,7 @@ function outlook(doc) {
   }).join("")}</div>`;
 }
 
-// Model by model (ideas#919): each ensemble's middle 80% (10th to 90th percentile) as a band and its median as a
+// Model by model: each ensemble's middle 80% (10th to 90th percentile) as a band and its median as a
 // line, every 3 hours, from out/models.json through the point file's `models`. The models are kept apart here; the
 // table's probabilities weight them equally.
 const MODEL_STYLE = { ncep_gefs025: { name: "GEFS", cls: "c-m1" }, ecmwf_ifs025: { name: "ECMWF IFS", cls: "c-m2" } };

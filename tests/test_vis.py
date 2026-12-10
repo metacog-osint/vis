@@ -507,7 +507,7 @@ class VisTests(unittest.TestCase):
 
 
 class ModelSpreadTests(unittest.TestCase):
-    """ideas#919 item 4: each model's 10th, 50th and 90th percentile every 3 hours, kept apart, for the pop-up."""
+    """each model's 10th, 50th and 90th percentile every 3 hours, kept apart, for the pop-up."""
 
     def _model(self, temps, rain=0.0, hours=24):
         m = _synthetic_model(hours=hours, members=len(temps), rain=rain)
