@@ -112,10 +112,93 @@ class TestStores(unittest.TestCase):
         write(self.hist / "metar/2026/11/01.jsonl", "a\nX\n")
         self.assert_refused()
 
+    def test_snapshot_in_parts_is_joined(self):
+        """A snapshot made by `stage` holds each verification store in parts; restoring joins them."""
+        snap = self.tmp / "snap2"
+        write(snap / "metar/2026/11/01.jsonl", "a\nb\nc\n")
+        write(snap / "metar/2026/11/02.jsonl", "d\n")
+        write(snap / "verify/pairs.jsonl", "p1\np2\np3\n")
+        write(snap / "verify/observed.jsonl", "o1\no2\n")
+        staged = self.tmp / "staged"
+        self.assertEqual(ai.stage(snap, staged, n=2), 3)          # pairs in 2 parts, observed in 1
+        self.assertEqual((staged / "verify/pairs.jsonl.parts/00001.jsonl").read_text(encoding="utf-8"), "p3\n")
+        put(self.store, "history", staged, "20261102T200000Z")
+        self.assertEqual(self.run_stores(), {"metar": 2, "verify": 2})
+        self.assertEqual((self.hist / "verify/pairs.jsonl").read_text(encoding="utf-8"), "p1\np2\np3\n")
+        self.assertEqual((self.hist / "verify/observed.jsonl").read_text(encoding="utf-8"), "o1\no2\n")
+        self.assertFalse((self.hist / "verify/pairs.jsonl.parts").exists())
+
+    def test_snapshot_in_parts_that_lost_lines_is_refused(self):
+        snap = self.tmp / "snap2"
+        write(snap / "metar/2026/11/01.jsonl", "a\nb\n")
+        write(snap / "verify/pairs.jsonl", "p1\n")
+        write(snap / "verify/observed.jsonl", "o1\n")
+        write(self.hist / "verify/pairs.jsonl", "p1\np2\nextra-on-main-but-not-a-prefix\n")
+        write(self.hist / "verify/observed.jsonl", "oX\n")
+        ai.stage(snap, self.tmp / "staged", n=1)
+        put(self.store, "history", self.tmp / "staged", "20261102T200000Z")
+        self.assert_refused()
+
     def test_no_snapshot_is_refused(self):
         shutil.rmtree(self.store)
         self.store.mkdir()
         self.assert_refused()
+
+
+class TestStage(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="vis-stage-test-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_parts_join_to_the_store_byte_for_byte(self):
+        for data in (b"", b"a\n", b"a\nb\nc", b"a\r\nb\r\n", b"\n\n\n", b"x\n" * 2500):
+            for n in (1, 2, 1000):
+                pieces = ai.split_lines(data, n)
+                self.assertEqual(b"".join(pieces), data)
+                self.assertTrue(all(len(p.splitlines()) <= n for p in pieces))
+
+    def test_only_the_last_part_changes_as_the_store_grows(self):
+        h = self.tmp / "history"
+        write(h / "verify/pairs.jsonl", "".join(f"p{i}\n" for i in range(2500)))
+        write(h / "metar/2026/11/01.jsonl", "a\n")
+        ai.stage(h, self.tmp / "s1")
+        with (h / "verify/pairs.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write("p2500\n")
+        ai.stage(h, self.tmp / "s2")
+        one, two = tree(self.tmp / "s1"), tree(self.tmp / "s2")
+        self.assertEqual(sorted(k for k in one if k.startswith("verify/")),
+                         ["verify/pairs.jsonl.parts/00000.jsonl", "verify/pairs.jsonl.parts/00001.jsonl",
+                          "verify/pairs.jsonl.parts/00002.jsonl"])
+        self.assertEqual({k for k in one if one[k] != two.get(k)}, {"verify/pairs.jsonl.parts/00002.jsonl"})
+        self.assertEqual(one["metar/2026/11/01.jsonl"], two["metar/2026/11/01.jsonl"])
+        self.assertEqual((h / "verify/pairs.jsonl").read_text(encoding="utf-8").count("\n"), 2501)  # source untouched
+
+    def test_staging_into_an_existing_folder_is_refused(self):
+        h = self.tmp / "history"
+        write(h / "verify/pairs.jsonl", "p1\n")
+        (self.tmp / "s").mkdir()
+        with self.assertRaises(ta.ArchiveError):
+            ai.stage(h, self.tmp / "s")
+
+    def test_join_refuses_a_gap_or_a_store_both_whole_and_in_parts(self):
+        v = self.tmp / "verify"
+        write(v / "pairs.jsonl.parts/00000.jsonl", "p1\n")
+        write(v / "pairs.jsonl.parts/00002.jsonl", "p3\n")
+        with self.assertRaises(ta.ArchiveError):
+            ai.join_stores(v)
+        shutil.rmtree(v)
+        write(v / "pairs.jsonl.parts/00000.jsonl", "p1\n")
+        write(v / "pairs.jsonl", "p1\n")
+        with self.assertRaises(ta.ArchiveError):
+            ai.join_stores(v)
+
+    def test_command_line(self):
+        h = self.tmp / "history"
+        write(h / "verify/observed.jsonl", "o1\n")
+        self.assertEqual(ai.main(["stage", "--history", str(h), "--dest", str(self.tmp / "s")]), 0)
+        self.assertEqual(ai.main(["stage", "--history", str(h), "--dest", str(self.tmp / "s")]), 1)
 
 
 class TestForecastsAndScores(unittest.TestCase):

@@ -223,7 +223,9 @@ jobs:
       # a snapshot per run, only changed files uploaded, nothing replaced or deleted):
       #   history  history/ as this run left it: the kit's history log and state.json and the verification stores
       #            (also committed to main), and the METAR store (kept only here); the next build restores the
-      #            stores from this snapshot, keeping a history/verify file on main that is ahead of it. Only when the
+      #            stores from this snapshot, keeping a history/verify file on main that is ahead of it. The two
+      #            verification stores go in parts of 1,000 lines (tools/archive_inputs.py stage), so a build uploads
+      #            the part that grew, not the whole store; restoring joins them again. Only when the
       #            History step ran and the stores were restored, so a run that stopped earlier, or kept main's older
       #            stores, never archives them as the newest snapshot.
       #   data     this build's forecast.json and locations.json, gzipped by tools/archive.py (the names and bytes the
@@ -249,7 +251,8 @@ jobs:
           fi
           failed=0
           if [ "$HISTORY" = "success" ] && [ "$STORES" = "success" ]; then
-            python tools/tic_archive.py put --program vis --lane history --src history || failed=1
+            python tools/archive_inputs.py stage --history history --dest "$RUNNER_TEMP/vis-history" \
+              && python tools/tic_archive.py put --program vis --lane history --src "$RUNNER_TEMP/vis-history" || failed=1
           elif [ "$STORES" != "success" ]; then
             echo "::error::history: the stores were not restored from the archive this run, so history/ was not archived"
             failed=1

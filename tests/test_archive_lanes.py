@@ -39,6 +39,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "doctrine" / "kit" / "python"))
 sys.path.insert(0, str(ROOT / "tests"))
 import archive  # noqa: E402
+import archive_inputs  # noqa: E402
 import forecast  # noqa: E402
 import locations  # noqa: E402
 import metar  # noqa: E402
@@ -150,8 +151,17 @@ def pack(root: Path, runner_temp: Path) -> Path:
     return runner_temp / "vis-data"
 
 
+def stage_history(root: Path, runner_temp: Path) -> Path:
+    """The private archive step's tools/archive_inputs.py call: history/ with the verification stores in parts."""
+    (st,) = script_calls(STEPS[PRIVATE_STEP], "archive_inputs.py", "stage")
+    assert in_dir(root, archive_inputs.main, expand(st, runner_temp, root)) == 0
+    return runner_temp / "vis-history"
+
+
 def private_step(root: Path, store: Path, stamp: str, runner_temp: Path) -> dict[str, int]:
-    """The private archive step's commands in order: the data lane packs with tools/archive.py first."""
+    """The private archive step's commands in order: history/ is staged with tools/archive_inputs.py and the data
+    lane packed with tools/archive.py first."""
+    stage_history(root, runner_temp)
     pack(root, runner_temp)
     return {arg(c, "--lane")[0]: run_archive(expand(c, runner_temp, root), root, store, stamp) for c in put_calls()}
 
@@ -271,7 +281,9 @@ class TestWorkflowLanes(unittest.TestCase):
             self.assertEqual(arg(c, "--program"), [PROGRAM])
             # Copies of public files, whole: no filter, no redaction, so they match the public copy by hash.
             self.assertFalse([t for t in c if t.startswith(("--redact", "--include", "--exclude"))], c)
-        self.assertEqual(arg(lanes["history"], "--src"), ["history"])
+        self.assertEqual(arg(lanes["history"], "--src"), ["$RUNNER_TEMP/vis-history"])
+        (st,) = script_calls(STEPS[PRIVATE_STEP], "archive_inputs.py", "stage")
+        self.assertEqual(st, ["stage", "--history", "history", "--dest", "$RUNNER_TEMP/vis-history"])
         self.assertEqual(arg(lanes["data"], "--src"), ["$RUNNER_TEMP/vis-data"])
         self.assertEqual(arg(lanes["site"], "--src"), ["site"])
 
@@ -302,7 +314,8 @@ class TestWorkflowLanes(unittest.TestCase):
         self.assertIn("id: deploy", STEPS["Deploy site/ to Cloudflare Pages"])
         f = flat(text)
         self.assertRegex(f, r'if \[ "\$HISTORY" = "success" \] && \[ "\$STORES" = "success" \]; then\s+'
-                            r'python tools/tic_archive\.py put --program vis --lane history ')
+                            r'python tools/archive_inputs\.py stage --history history --dest "\$RUNNER_TEMP/vis-history"'
+                            r'\s+&& python tools/tic_archive\.py put --program vis --lane history ')
         # Stores that were not restored (main's older copies) never become the newest snapshot, and turn the run red.
         self.assertRegex(f, r'elif \[ "\$STORES" != "success" \]; then\s+echo "::error::[^"]*"\s+failed=1')
         self.assertRegex(f, r'if \[ "\$FORECAST" = "success" \] && \[ -f out/forecast\.json \]; then\s+extra=.*\s+'
@@ -404,6 +417,11 @@ class TestEveryRunFileIsArchived(unittest.TestCase):
         if snapshot:
             cmd += ["--snapshot", snapshot]
         self.assertEqual(run_archive(cmd, self.run_root, self.store), 0, lane)
+        if lane == "history":
+            # The snapshot holds the verification stores in parts; tools/archive_inputs.py stores joins them.
+            self.assertTrue((dest / "verify/pairs.jsonl.parts/00000.jsonl").is_file())
+            self.assertFalse((dest / "verify/pairs.jsonl").exists())
+            self.assertEqual(archive_inputs.join_stores(dest / "verify"), 2)
         return tree(dest)
 
     def snapshot_names(self, stamp: str) -> dict[str, str]:
