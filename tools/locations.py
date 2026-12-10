@@ -191,7 +191,7 @@ def hourly_block(om):
     return out
 
 
-def build_point(z, om, metar_rep, taf, clim, now, errors):
+def build_point(z, om, metar_rep, taf, clim, now, errors, models=None):
     today_local = None
     if om and om.get("utc_offset_seconds") is not None:
         today_local = (now + timedelta(seconds=om["utc_offset_seconds"])).strftime("%Y-%m-%d")
@@ -239,10 +239,23 @@ def build_point(z, om, metar_rep, taf, clim, now, errors):
                            "sun": d.get("sun"), "night": d.get("night")} for d in days],
         "daily": rows,
         "hourly": hourly_block(om),
+        # Each ensemble model's spread, kept apart (tools/forecast.py build_models_doc; null when not built).
+        "models": models,
         "trends": trends(rows, today_local) if today_local else None,
         "units": UNITS,
         "errors": errors,
     }
+
+
+def models_view(models_doc, point_id):
+    """One point's part of out/models.json (vis-models/1): each model's 10th, 50th and 90th percentile every 3 hours,
+    with the models' run times. None when the file is missing or has nothing for the point."""
+    per = ((models_doc or {}).get("points") or {}).get(point_id)
+    if not per:
+        return None
+    return {"generated_at": models_doc.get("generated_at"), "step_hours": models_doc.get("step_hours"),
+            "vars": models_doc.get("vars"),
+            "models": [m for m in models_doc.get("models") or [] if m.get("id") in per], "series": per}
 
 
 def sources_for(clim_doc, now):
@@ -258,7 +271,7 @@ def sources_for(clim_doc, now):
     return out
 
 
-def build(forecast_doc, clim_doc=None, now=None, opener=None, wait=time.sleep, metar_dir=METAR_DIR):
+def build(forecast_doc, clim_doc=None, now=None, opener=None, wait=time.sleep, metar_dir=METAR_DIR, models_doc=None):
     now = now or datetime.now(timezone.utc)
     points = forecast_doc.get("zones") or []
     shared_errors = []
@@ -285,7 +298,8 @@ def build(forecast_doc, clim_doc=None, now=None, opener=None, wait=time.sleep, m
             errs.append("forecast: no answer for this point")
         if z["id"] not in cpts:
             errs.append("climate: not built yet for this point (tools/climate.py fills a few points a day)")
-        out.append(build_point(z, om, metars.get(z.get("icao")), tafs.get(z.get("icao")), cpts.get(z["id"]), now, errs))
+        out.append(build_point(z, om, metars.get(z.get("icao")), tafs.get(z.get("icao")), cpts.get(z["id"]), now, errs,
+                               models_view(models_doc, z["id"])))
     return {
         "schema": "vis-locations/1", "program": "vis", "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "forecast_generated_at": forecast_doc.get("generated_at"),
@@ -319,6 +333,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--forecast", default=os.path.join(ROOT, "out", "forecast.json"))
     ap.add_argument("--climate", default=os.path.join(ROOT, "out", "climate.json"))
+    ap.add_argument("--models", default=os.path.join(ROOT, "out", "models.json"),
+                    help="tools/forecast.py's per-model spread (vis-models/1)")
     ap.add_argument("--out", default=os.path.join(ROOT, "out", "locations.json"))
     ap.add_argument("--metar", default=METAR_DIR, help="tools/metar.py's store")
     ap.add_argument("--probe", action="store_true", help="print one line per point after the fetch")
@@ -334,7 +350,14 @@ def main(argv=None):
     if os.path.exists(a.climate):
         with open(a.climate, encoding="utf-8") as f:
             clim = json.load(f)
-    doc = build(fc, clim, metar_dir=a.metar)
+    models_doc = None
+    if os.path.exists(a.models):
+        with open(a.models, encoding="utf-8") as f:
+            models_doc = json.load(f)
+        if models_doc.get("generated_at") != fc.get("generated_at"):
+            print("locations: models.json is from another forecast run; left out", flush=True)
+            models_doc = None
+    doc = build(fc, clim, metar_dir=a.metar, models_doc=models_doc)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     tmp = a.out + ".tmp"          # written whole, then moved, so a failure never leaves half a file for the site step
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:

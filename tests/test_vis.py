@@ -506,6 +506,54 @@ class VisTests(unittest.TestCase):
         self.assertTrue(0 <= n["dark_low_light_min"] <= n["dark_min"])
 
 
+class ModelSpreadTests(unittest.TestCase):
+    """each model's 10th, 50th and 90th percentile every 3 hours, kept apart, for the pop-up."""
+
+    def _model(self, temps, rain=0.0, hours=24):
+        m = _synthetic_model(hours=hours, members=len(temps), rain=rain)
+        for k, t in enumerate(temps):
+            m["hourly"][f"temperature_2m_member{k + 1:02d}"] = [t] * hours
+        return m
+
+    def test_quantiles_on_model_steps_from_the_current_hour(self):
+        m = self._model([0.0, 10.0, 20.0, 30.0, 40.0])
+        now = datetime(2026, 11, 1, 4, 20, tzinfo=timezone.utc)
+        s = forecast.spread_series(m, now, "temperature_2m", "step")
+        self.assertEqual(s["time"][:2], ["2026-11-01T06:00Z", "2026-11-01T09:00Z"])
+        self.assertEqual(len(s["time"]), 6)          # 06, 09, ... 21Z
+        self.assertEqual((s["p10"][0], s["p50"][0], s["p90"][0]), (4.0, 20.0, 36.0))
+        self.assertEqual(s["n"][0], 5)
+
+    def test_precipitation_is_the_three_hour_total_ending_at_the_step(self):
+        m = self._model([1.0], rain=0.5)
+        s = forecast.spread_series(m, datetime(2026, 11, 1, 0, tzinfo=timezone.utc), "precipitation", "sum3")
+        self.assertIsNone(s["p50"][0])               # 00Z has no three hours before it in the file
+        self.assertEqual(s["p50"][1], 1.5)
+
+    def test_models_doc_keeps_models_apart_and_leaves_out_missing_ones(self):
+        zones = forecast.expand_points(forecast.load_zones())[:2]
+        gefs, ecmwf = self._model([1.0, 2.0, 3.0]), self._model([11.0, 12.0])
+        doc = forecast.build_models_doc(zones, {"ncep_gefs025": [gefs, gefs], "ecmwf_ifs025": [ecmwf, ecmwf]},
+                                        "2026-11-01T00:00:00Z")
+        p = doc["points"][zones[0]["id"]]
+        self.assertEqual(set(p), {"ncep_gefs025", "ecmwf_ifs025"})
+        self.assertEqual(p["ncep_gefs025"]["temperature_2m"]["p50"][0], 2.0)
+        self.assertEqual(p["ecmwf_ifs025"]["temperature_2m"]["p50"][0], 11.5)
+        one = forecast.build_models_doc(zones, {"ncep_gefs025": [gefs, gefs]}, "2026-11-01T00:00:00Z")
+        self.assertEqual([m["id"] for m in one["models"]], ["ncep_gefs025"])
+        self.assertEqual(set(one["points"][zones[1]["id"]]), {"ncep_gefs025"})
+
+    def test_location_file_carries_the_point_spread(self):
+        doc = {"generated_at": "2026-11-01T00:00:00Z", "step_hours": 3, "vars": {}, "models": [
+            {"id": "ncep_gefs025"}, {"id": "ecmwf_ifs025"}],
+            "points": {"a": {"ncep_gefs025": {"temperature_2m": {"time": ["x"]}}}}}
+        v = locations.models_view(doc, "a")
+        self.assertEqual([m["id"] for m in v["models"]], ["ncep_gefs025"])
+        self.assertIn("ncep_gefs025", v["series"])
+        self.assertIsNone(locations.models_view(doc, "b"))
+        self.assertIsNone(locations.models_view(None, "a"))
+
+
 class ArchiveTests(unittest.TestCase):
     DOC = {"generated_at": "2026-11-18T20:25:12Z", "models": [
         {"id": "gfs", "used": True, "run_time": "2026-11-18T12:00Z"},

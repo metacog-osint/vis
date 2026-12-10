@@ -1,7 +1,7 @@
 // View-time checks for site/locdetail.js, run by tests/test_vis.py when Node is installed:
 // the METAR's age and the TAF's validity come from the reader's clock, not from the build.
 import assert from "node:assert/strict";
-import { ageMin, ago, tafState, METAR_OLD_MIN } from "../site/locdetail.js";
+import { ageMin, ago, tafState, METAR_OLD_MIN, modelAxis, alignTo } from "../site/locdetail.js";
 
 const obs = "2026-11-26T21:50:00Z";
 const at = (s) => Date.parse(s);
@@ -26,5 +26,14 @@ assert.equal(tafState(taf, at("2026-11-27T06:00:00Z")), "ended");
 assert.equal(tafState(taf, at("2026-11-27T09:10:00Z")), "ended");
 assert.equal(tafState(null), "none");
 assert.equal(tafState({ raw: "TAF X" }), "ended"); // no validity: never shown as current
+
+// Model by model: the two models' 3-hourly series on one time axis; a step one model lacks is a gap.
+const series = { ncep_gefs025: { temperature_2m: { time: ["2026-11-01T03:00Z", "2026-11-01T06:00Z"], p50: [1, 2] } },
+  ecmwf_ifs025: { temperature_2m: { time: ["2026-11-01T06:00Z", "2026-11-01T09:00Z"], p50: [5, 6] } } };
+const axis = modelAxis(series);
+assert.deepEqual(axis, ["2026-11-01T03:00Z", "2026-11-01T06:00Z", "2026-11-01T09:00Z"]);
+assert.deepEqual(alignTo(axis, series.ecmwf_ifs025.temperature_2m, "p50"), [null, 5, 6]);
+assert.deepEqual(alignTo(axis, series.ncep_gefs025.temperature_2m, "p50"), [1, 2, null]);
+assert.deepEqual(alignTo(axis, undefined, "p50"), [null, null, null]);
 
 console.log("locdetail view-time checks: ok");
