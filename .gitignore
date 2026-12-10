@@ -8,3 +8,7 @@ site/data/
 !.dev.vars.example
 .env*
 !.env.example
+# local agent notes, kept outside the repo
+/CLAUDE.md
+/HANDOFF.md
+/GEMINI.md
