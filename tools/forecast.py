@@ -531,6 +531,84 @@ def build_forecast_doc(zones, by_model, days=7, generated_at=None, runs=None, gr
     }
 
 
+# Model by model (ideas#919, item 4): each model's members kept apart, for the point pop-up's comparison charts.
+# The hazard probabilities weight the two models equally; these series let a reader see where they part.
+SPREAD_SCHEMA = "vis-models/1"
+SPREAD_VARS = [
+    # (variable, how a 3-hourly step is read, unit)
+    ("temperature_2m", "step", "C"),
+    ("wind_gusts_10m", "step", "km/h"),
+    ("precipitation", "sum3", "mm/3h"),   # the three hourly totals ending at the step
+]
+SPREAD_QUANTILES = (0.1, 0.5, 0.9)
+
+
+def quantile(sorted_vals, q):
+    """Linear-interpolated quantile of an already sorted, non-empty list."""
+    pos = (len(sorted_vals) - 1) * q
+    lo = int(pos)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (pos - lo)
+
+
+def spread_series(answer, now, var, how):
+    """One model's 10th, 50th and 90th percentile across its members at each 3-hourly model step from the current
+    UTC hour on. Returns {"time": [...], "n": [...], "p10": [...], "p50": [...], "p90": [...]} or None when the model
+    has no members for the variable. A step where no member has a value is null."""
+    hourly = (answer or {}).get("hourly") or {}
+    times = hourly.get("time") or []
+    members = member_series(hourly, var)
+    if not times or not members:
+        return None
+    out = {"time": [], "n": [], **{f"p{round(q * 100)}": [] for q in SPREAD_QUANTILES}}
+    for i in range(first_hour_index(times, now), len(times)):
+        if int(times[i][11:13]) % NATIVE_STEP_HOURS:
+            continue
+        vals = []
+        for m in members:
+            if how == "sum3":
+                if i < NATIVE_STEP_HOURS - 1:
+                    continue
+                part = m[i - NATIVE_STEP_HOURS + 1:i + 1]
+                if any(v is None for v in part):
+                    continue
+                vals.append(sum(part))
+            elif m[i] is not None:
+                vals.append(m[i])
+        vals.sort()
+        out["time"].append(times[i][:16] + "Z")
+        out["n"].append(len(vals))
+        for q in SPREAD_QUANTILES:
+            out[f"p{round(q * 100)}"].append(round(quantile(vals, q), 1) if vals else None)
+    return out
+
+
+def build_models_doc(zones, by_model, generated_at, runs=None):
+    """The per-model spread for every point (schema vis-models/1), joined into each point's location file by
+    tools/locations.py. Models left out of this run (stale) are absent."""
+    now = datetime.strptime(generated_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    runs = runs or {}
+    ids = [m for m, _ in MODELS if m in by_model]
+    points = {}
+    for i, z in enumerate(zones):
+        per = {}
+        for m in ids:
+            a = by_model[m][i]
+            got = {v: spread_series(a, now, v, how) for v, how, _ in SPREAD_VARS}
+            if any(got.values()):
+                per[m] = {v: s for v, s in got.items() if s}
+        points[z["id"]] = per
+    return {
+        "schema": SPREAD_SCHEMA, "program": "vis", "generated_at": generated_at,
+        "models": [{"id": m, "label": label, "members": MODEL_MEMBERS.get(m),
+                    "run_time": runs.get(m, {}).get("run_time")} for m, label in MODELS if m in by_model],
+        "step_hours": NATIVE_STEP_HOURS,
+        "quantiles": [f"p{round(q * 100)}" for q in SPREAD_QUANTILES],
+        "vars": {v: {"read": how, "unit": unit} for v, how, unit in SPREAD_VARS},
+        "points": points,
+    }
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--points", default=os.path.join(ROOT, "config", "points.json"))
@@ -574,6 +652,15 @@ def main():
     with open(p, "w", encoding="utf-8", newline="\n") as f:
         json.dump(result, f, ensure_ascii=False, indent=1)
     print("wrote", p)
+    try:   # context for the pop-up only: a failure here never stops the forecast
+        mp = os.path.join(a.out, "models.json")
+        with open(mp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(build_models_doc(zones, by_model, generated_at, runs), f, ensure_ascii=False,
+                      separators=(",", ":"))
+        print("wrote", mp)
+    except Exception as e:  # noqa: BLE001
+        print(f"models.json not written ({e.__class__.__name__}: {e}); the pop-up shows no model comparison",
+              flush=True)
     return 0
 
 

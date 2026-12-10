@@ -93,6 +93,13 @@
 .c-amber-t { fill: #92400E; }
 .c-red-t { fill: #991B1B; }
 .c-rain { fill: #2563EB; fill-opacity: 0.75; }
+/* Model by model (ideas#919): GEFS blue, solid; ECMWF IFS orange, dashed, so the two read apart without colour too. */
+.c-m1, .loc-key .sw.c-m1 { stroke: #1D4ED8; background: #1D4ED8; stroke-width: 2; fill: none; }
+.c-m2, .loc-key .sw.c-m2 { stroke: #B45309; background: #B45309; stroke-width: 2; fill: none; stroke-dasharray: 6 3; }
+.c-m1-band { fill: #1D4ED8; fill-opacity: 0.16; }
+.c-m2-band { fill: #B45309; fill-opacity: 0.16; }
+.loc-key .sw.c-m1-band { background: rgba(29, 78, 216, 0.25); height: 8px; }
+.loc-key .sw.c-m2-band { background: rgba(180, 83, 9, 0.25); height: 8px; }
 .loc-key .sw.c-rain { background: #2563EB; height: 8px; }
 .c-pop, .loc-key .sw.c-pop { stroke: #64748B; background: #64748B; stroke-width: 1.2; fill: none; stroke-dasharray: 2 2; }
 .c-cloud { fill: #CBD5E1; fill-opacity: 0.7; stroke: none; }

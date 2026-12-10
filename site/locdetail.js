@@ -99,15 +99,17 @@ function niceTicks(lo, hi, n = 4) {
 }
 
 // One time-series chart. series: [{y: [...], cls, kind: "line"|"bar"|"area", label, unit, axis: "left"|"right"}],
-// band: {lo: [...], hi: [...], cls, label} stepped per hour; hlines: [{y, cls, label}]. Every array is hourly, aligned
-// with t (ms). Returns a figure element with the chart, a key and a readout line that follows the pointer.
-function chart({ t, series, band, hlines = [], right, title, unitLeft, dayTicks, now, floor0 = false }) {
+// band: {lo: [...], hi: [...], cls, label} stepped per hour, or bands: [band, ...] for several; hlines: [{y, cls,
+// label}]. Every array is aligned with t (ms), hourly or 3-hourly. Returns a figure element with the chart, a key and a
+// readout line that follows the pointer.
+function chart({ t, series, band, bands, hlines = [], right, title, unitLeft, dayTicks, now, floor0 = false }) {
+  const bandList = bands || (band ? [band] : []);
   const W = 720, H = 190, L = 44, R = 44, TOP = 10, B = 24;   // the same margins on every chart, so their days line up
   const x0 = t[0], x1 = t[t.length - 1] || x0 + 1;
   const X = (ms) => L + ((ms - x0) / (x1 - x0)) * (W - L - R);
   const vals = [];
   for (const s of series) if (s.axis !== "right") vals.push(...s.y.filter((v) => v !== null && v !== undefined));
-  if (band) vals.push(...band.lo.filter((v) => v != null), ...band.hi.filter((v) => v != null));
+  for (const b of bandList) vals.push(...b.lo.filter((v) => v != null), ...b.hi.filter((v) => v != null));
   for (const h of hlines) if (h.y !== null && h.y !== undefined && h.include !== false) vals.push(h.y);
   let lo = vals.length ? Math.min(...vals) : 0, hi = vals.length ? Math.max(...vals) : 1;
   if (floor0) lo = Math.min(0, lo);
@@ -153,7 +155,7 @@ function chart({ t, series, band, hlines = [], right, title, unitLeft, dayTicks,
     });
     return d;
   };
-  if (band) {
+  for (const band of bandList) {
     // stepped band: one rectangle per run of equal values, so daily normals read as daily
     for (let i = 0; i < t.length - 1; i++) {
       const a = band.lo[i], b = band.hi[i];
@@ -198,7 +200,7 @@ function chart({ t, series, band, hlines = [], right, title, unitLeft, dayTicks,
   const fig = document.createElement("figure");
   fig.className = "loc-fig";
   const cap = document.createElement("figcaption");
-  const key = [...(band ? [{ cls: band.cls, label: band.label }] : []), ...series.map((s) => ({ cls: s.cls, label: s.label })),
+  const key = [...bandList.map((b) => ({ cls: b.cls, label: b.label })), ...series.map((s) => ({ cls: s.cls, label: s.label })),
     ...hlines.filter((h) => h.key).map((h) => ({ cls: h.cls, label: h.key }))];
   cap.innerHTML = `<b>${esc(title)}</b> ${key.map((k) => `<span class="loc-key"><i class="sw ${esc(k.cls)}"></i>${esc(k.label)}</span>`).join("")}`;
   fig.appendChild(cap);
@@ -217,7 +219,7 @@ function chart({ t, series, band, hlines = [], right, title, unitLeft, dayTicks,
     for (let k = 0; k < t.length; k++) { const dd = Math.abs(t[k] - ms); if (dd < best) { best = dd; i = k; } }
     cursor.setAttribute("x1", X(t[i])); cursor.setAttribute("x2", X(t[i])); cursor.setAttribute("visibility", "visible");
     const parts = series.map((s) => `${s.label} ${s.y[i] === null || s.y[i] === undefined ? "–" : num(s.y[i], s.digits ?? 1)}${s.unit || ""}`);
-    if (band && band.lo[i] != null) parts.push(`${band.label} ${num(band.lo[i], 1)} to ${num(band.hi[i], 1)}`);
+    for (const b of bandList) if (b.lo[i] != null) parts.push(`${b.label} ${num(b.lo[i], 1)} to ${num(b.hi[i], 1)}`);
     read.textContent = `${when(new Date(t[i]).toISOString(), { weekday: true })}: ${parts.join(" · ")}`;
   };
   svg.addEventListener("pointermove", move);
@@ -362,6 +364,50 @@ function outlook(doc) {
   }).join("")}</div>`;
 }
 
+// Model by model (ideas#919): each ensemble's middle 80% (10th to 90th percentile) as a band and its median as a
+// line, every 3 hours, from out/models.json through the point file's `models`. The models are kept apart here; the
+// table's probabilities weight them equally.
+const MODEL_STYLE = { ncep_gefs025: { name: "GEFS", cls: "c-m1" }, ecmwf_ifs025: { name: "ECMWF IFS", cls: "c-m2" } };
+export function modelAxis(series) {
+  const all = new Set();
+  for (const per of Object.values(series || {})) for (const s of Object.values(per)) for (const x of s.time || []) all.add(x);
+  return [...all].sort();
+}
+export function alignTo(axis, s, key) {
+  const at = new Map((s?.time || []).map((x, i) => [x, s[key]?.[i] ?? null]));
+  return axis.map((x) => (at.has(x) ? at.get(x) : null));
+}
+function modelCharts(doc, box, nowMs, ticks) {
+  const mv = doc.models;
+  if (!mv || !mv.series || !Object.keys(mv.series).length) {
+    box.innerHTML = `<p class="small">No model-by-model spread in this build.</p>`;
+    return;
+  }
+  const axis = modelAxis(mv.series);
+  const t = axis.map((x) => Date.parse(iso(x)));
+  const ids = (mv.models || []).map((m) => m.id).filter((id) => mv.series[id]);
+  const runs = (mv.models || []).map((m) => `${MODEL_STYLE[m.id]?.name || m.id} ${m.members || "?"} members, run ${when(m.run_time)}`);
+  box.innerHTML = `<p class="small">Each shaded band holds the middle 80% of one model's members (10th to 90th percentile) and its line is
+    their median, every ${esc(mv.step_hours || 3)} hours from the runs the table uses: ${esc(runs.join("; "))}. Where the bands
+    part, the models disagree; the table's probabilities weight the two equally. Ensemble grid cells, not the station.</p>`;
+  const one = (v, title, unit, opts = {}) => {
+    const have = ids.filter((id) => mv.series[id][v]);
+    if (!have.length) return;
+    const bands = have.map((id) => ({ lo: alignTo(axis, mv.series[id][v], "p10"), hi: alignTo(axis, mv.series[id][v], "p90"),
+      cls: `${MODEL_STYLE[id]?.cls || "c-m1"}-band`, label: `${MODEL_STYLE[id]?.name || id} 10–90%` }));
+    const series = have.map((id) => ({ y: alignTo(axis, mv.series[id][v], "p50"), cls: MODEL_STYLE[id]?.cls || "c-m1",
+      label: `${MODEL_STYLE[id]?.name || id} median`, unit: ` ${unit}`, digits: opts.digits ?? 1 }));
+    box.appendChild(chart({ t, now: nowMs, dayTicks: ticks, unitLeft: unit, title, bands, series,
+      floor0: !!opts.floor0, hlines: opts.hlines || [] }));
+  };
+  one("temperature_2m", "Temperature, model by model", "°C", { hlines: [{ y: 0, cls: "c-zero", include: false }] });
+  const amber = hazards.wind?.amber, red = hazards.wind?.red;
+  one("wind_gusts_10m", "Gusts, model by model", "km/h", { floor0: true, digits: 0,
+    hlines: [{ y: amber, cls: "c-amber", label: amber ? `Amber ${amber}, indicative` : "", key: amber ? `Amber ${amber} km/h (indicative)` : "", include: false },
+      { y: red, cls: "c-red", label: red ? `Red ${red}, indicative` : "", key: red ? `Red ${red} km/h (indicative)` : "", include: false }] });
+  one("precipitation", "Precipitation in 3 hours, model by model", "mm", { floor0: true });
+}
+
 function trendText(tr) {
   if (!tr) return "";
   const line = (name, x) => {
@@ -437,6 +483,8 @@ function render(doc, body) {
     ${doc.errors?.length ? `<p class="stale">${esc(doc.errors.filter((e) => !e.startsWith("climate")).length ? "Some of this location's data could not be fetched in the last build; the parts shown are what came back." : "Climatology for this point is still being built (a few points a day); normals and records follow.")}</p>` : ""}
     <div class="loc-cards">${nowCard(doc, nowMs)}${todayCard(doc)}${sunCard(doc)}${siteCard(doc)}</div>
     <h3 class="loc-h">Ensemble outlook <span class="small">(the table's stoplight for this point)</span></h3>${outlook(doc)}
+    <h3 class="loc-h">Model by model <span class="small">(the two ensembles behind the outlook, side by side)</span></h3>
+    <div id="loc-models"></div>
     <h3 class="loc-h">Forecast and the past week <span class="small">(Open-Meteo best-match models; times in your zone, days in the station's)</span></h3>
     <div id="loc-charts"></div>
     <h3 class="loc-h">Trend against normal</h3>${trendText(doc.trends)}
@@ -492,6 +540,7 @@ function render(doc, body) {
   } else {
     charts.innerHTML = `<p class="small">The hourly forecast for this point could not be fetched in the last build.</p>`;
   }
+  modelCharts(doc, body.querySelector("#loc-models"), nowMs, ticks);
   const m = doc.site?.monthly_normals;
   const box = body.querySelector("#loc-clim");
   if (m && box) {

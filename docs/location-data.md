@@ -25,6 +25,7 @@ page's `#zone-<id>` row), for example `01_Ukraine_Conflict`.
 |---|---|---|---|
 | Hourly and daily forecast, 7 days back and 7 ahead | Open-Meteo Forecast API (best-match deterministic models), CC BY 4.0 | `tools/locations.py` | every build |
 | Hazard colours and probabilities | Open-Meteo Ensemble API (GEFS, ECMWF IFS), as on the rest of the page | `tools/forecast.py` | every build |
+| Each model's spread (10th, 50th and 90th percentile every 3 hours) | the same ensemble runs | `tools/forecast.py`, joined by `tools/locations.py` | every build |
 | Latest METAR | NOAA Aviation Weather Center data API, public domain, through Vis's append-only store `history/metar` (the same reports the forecast scores use) | `tools/metar.py`, then `tools/locations.py` | every build |
 | Current TAF | the same API, one call for every station | `tools/locations.py` (through `tools/metar.py`) | every build |
 | Normals (1991–2020), records (1991 to last year: now 1991–2025), monthly normals, Köppen–Geiger class | ERA5 via Open-Meteo Historical API, CC BY 4.0 | `tools/climate.py` | a few points a day until all are filled, then once a year |
@@ -73,6 +74,12 @@ daily:  column arrays by local date: date[], weather_code[], temperature_2m_max[
         wind_direction_10m_dominant[], normal_tmax_c[], normal_tmin_c[], normal_prcp_mm[], record_tmax_c[],
         record_tmax_year[], record_tmin_c[], record_tmin_year[], record_prcp_mm[], record_prcp_year[]
 hourly: column arrays: time[] (UTC) and the hourly variables in `units`
+models: each ensemble model's spread, kept apart, or null when not built this run: {generated_at, step_hours (3),
+        vars {temperature_2m: {read "step", unit "C"}, wind_gusts_10m: {read "step", unit "km/h"},
+        precipitation: {read "sum3", unit "mm/3h"}}, models [{id, label, members, run_time}],
+        series {<model id>: {<variable>: {time[] (UTC model steps from the build's hour), n[] (members with a
+        value), p10[], p50[], p90[]}}}}. Precipitation is the total of the three hours ending at the step. Built by
+        tools/forecast.py (out/models.json) from the same ensemble runs the hazard colours use.
 trends: past_7_days and next_7_days, each {days, from, to, tmean_c, normal_tmean_c, tmean_anomaly_c, prcp_mm,
         normal_prcp_mm, above_record_high[], below_record_low[], basis}. The past days are the models' own
         analysis, not observations.
