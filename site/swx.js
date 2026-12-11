@@ -41,10 +41,11 @@ function flareLine(l) {
 }
 function stormLine(l) {
   const what = l.level === 2 ? "G2 or stronger storm" : "G3 or stronger storm";
+  const area = l.in_area === false ? ` NOAA’s training material puts the main area of impact at this level poleward of ${l.area_lat}° magnetic latitude; this point is equatorward of it.` : "";
   if (l.state !== "ok") {
-    return `<div class="swx-line swx-none"><b>${what}:</b> no chance given. NOAA’s forecast peak is Kp ${esc(kpText(l.noaa.kp_max))}${l.noaa.g_max != null ? `, ${esc(gText(l.noaa.g_max))}` : ""}</div>`;
+    return `<div class="swx-line swx-none"${area ? ` title="${esc(area.trim())}"` : ""}><b>${what}:</b> no chance given. NOAA’s forecast peak is Kp ${esc(kpText(l.noaa.kp_max))}${l.noaa.g_max != null ? `, ${esc(gText(l.noaa.g_max))}` : ""}</div>`;
   }
-  return `<div class="swx-line" title="NOAA’s own chance for the UTC day, unchanged; the same at every point of this latitude class."><b>${what}:</b> ${chance(l.p)}</div>`;
+  return `<div class="swx-line" title="${esc(`NOAA’s own chance for the UTC day, unchanged; the same at every point of this latitude class.${area}`)}"><b>${what}:</b> ${chance(l.p)}</div>`;
 }
 function auroraLine(l) {
   const need = l.needs_g >= 1 ? G_WORD[l.needs_g] : `Kp ${l.needs_kp}`;
@@ -52,7 +53,7 @@ function auroraLine(l) {
   const kpNote = l.dark_windows ? ` NOAA’s forecast Kp in the dark hours peaks at ${kpText(l.kp_max_dark)}.` : "";
   if (l.state === "kp-only") {
     const n = l.dark_windows ? `${l.windows_at_level} of ${l.dark_windows}` : "none";
-    return `<div class="swx-line" title="${esc(`At this latitude the aurora’s usual belt is overhead from Kp ${l.needs_kp}. NOAA gives a forecast Kp for each 3-hour window and no probability at this level, so Vis gives none.`)}"><b>Aurora (from Kp ${l.needs_kp}):</b> forecast Kp reaches it in ${esc(n)} dark 3-hour windows · no probability</div>`;
+    return `<div class="swx-line" title="${esc(`By NOAA’s table the aurora is in view from this latitude from Kp ${l.needs_kp}: its average boundary at local midnight is then within 4° toward the pole. NOAA gives a forecast Kp for each 3-hour window and no probability at this level, so Vis gives none. Cloud is not counted.`)}"><b>Aurora (from Kp ${l.needs_kp}):</b> forecast Kp reaches it in ${esc(n)} dark 3-hour windows · no probability</div>`;
   }
   if (l.state === "no-probability") {
     return `<div class="swx-line swx-none"><b>Aurora (needs ${esc(need)}):</b> no chance given. NOAA’s forecast peak is Kp ${esc(kpText(l.noaa.kp_max))}</div>`;
@@ -61,11 +62,12 @@ function auroraLine(l) {
     const t = l.term ? `${esc(termOf(l.p))} · ` : "";
     return `<div class="swx-line" title="${esc(`NOAA gives one chance for G3 to G5 together. This point needs ${need}, a part of that, so the figure is a ceiling.${kpNote}`)}"><b>Aurora (needs ${esc(need)}):</b> ${t}<span class="mono">at most ${esc(pct(l.p))}</span></div>`;
   }
-  return `<div class="swx-line" title="${esc(`NOAA’s own chance of ${need} or stronger for the UTC day. Seen only in the dark hours and under a clear sky; cloud is not counted here.${kpNote}`)}"><b>Aurora (needs ${esc(need)}):</b> ${chance(l.p)}</div>`;
+  return `<div class="swx-line" title="${esc(`NOAA’s own chance of ${need} or stronger for the UTC day. At that level NOAA’s table puts the aurora’s average boundary within 4° of this point: in view toward the pole, not overhead. Seen only in the dark hours and under a clear sky; cloud is not counted here.${kpNote}`)}"><b>Aurora (needs ${esc(need)}):</b> ${chance(l.p)}</div>`;
 }
 function polarLine(l) {
   if (l.state !== "ok") return '<div class="swx-line swx-none"><b>Polar absorption:</b> NOAA’s proton chance is not in the file</div>';
-  return `<div class="swx-line" title="NOAA’s own chance of an S1 or stronger proton event for the UTC day, unchanged."><b>Polar absorption (S1 or stronger):</b> ${chance(l.p)}</div>`;
+  const sun = l.day_share == null ? "" : ` NOAA’s model gives about six times less absorption in darkness than in daylight: here the sun is more than 10° up for ${Math.round(l.day_share * 100)}% of the UTC day and more than 10° down for ${Math.round(l.night_share * 100)}%.`;
+  return `<div class="swx-line" title="${esc(`NOAA’s own chance of an S1 or stronger proton event for the UTC day, unchanged.${sun}`)}"><b>Polar absorption (S1 or stronger):</b> ${chance(l.p)}</div>`;
 }
 const LINE = { "hf-flare": flareLine, storm: stormLine, aurora: auroraLine, polar: polarLine };
 
@@ -91,10 +93,14 @@ function nowcastFor(p, now) {
 function latCell(p, doc) {
   const sc = (p.days?.[0]?.lines || []).find((l) => l.rule === "scint");
   let h = `<div><b>${esc(latText(p.qd))}</b> · ${esc(p.band_name)}</div>`;
-  if (sc) {
+  if (sc && !sc.season) {
+    h += `<div class="swx-scint"><b>After-sunset scintillation (GPS, UHF and L-band satellite links):</b> no climatology is held for this longitude.</div>${nowcastFor(p, doc.noaa?.now)}`;
+  } else if (sc) {
     const [cls, word] = SEASON[sc.season] || SEASON.between;
-    h += `<div class="swx-scint"><b>After-sunset scintillation (GPS, UHF and L-band satellite links):</b> <span class="swx-season ${cls}">${word}</span> for this month in the ${esc(sc.sector_name)}${sc.crest ? "; under an anomaly crest, where it is strongest" : ""}. Climatology, not a forecast.</div>
-      <div>Tonight’s window: sunset ${timeSpan(sc.window.from)} to about local midnight ${timeSpan(sc.window.to)}</div>${nowcastFor(p, doc.noaa?.now)}`;
+    const month = MONTHS[new Date(p.days[0].day + "T00:00:00Z").getUTCMonth()];
+    const rate = sc.rate_lo === sc.rate_hi ? `${sc.rate_hi}%` : `${sc.rate_lo} to ${sc.rate_hi}%`;
+    h += `<div class="swx-scint"><b>After-sunset scintillation (GPS, UHF and L-band satellite links):</b> <span class="swx-season ${cls}">${word}</span> for ${month} in the ${esc(sc.sector_name)}${sc.crest ? "; under an anomaly crest, where it is strongest" : ""}. <span title="Share of DMSP satellite evening passes, 1989 to 2004, that met at least one plasma bubble 848 km up (Gentile, Burke and Rich 2006). An all-years figure: not a chance for tonight, lower than what a receiver on the ground meets, and lower when the sun is less active.">Satellite record for ${month}: bubbles on <span class="mono">${esc(rate)}</span> of evening passes (highest month <span class="mono">${esc(sc.sector_max)}%</span>).</span> Climatology, not a forecast.</div>
+      <div>Usual hours: about 19:00 to 00:30 local solar time (${timeSpan(sc.window.from)} to ${timeSpan(sc.window.to)}), most often 21:00 to 22:00 (${timeSpan(sc.window.peak_from)} to ${timeSpan(sc.window.peak_to)})</div>${nowcastFor(p, doc.noaa?.now)}`;
   }
   const names = { aurora: "aurora", polar: "polar absorption", scint: "after-sunset scintillation" };
   if ((p.not_claimed || []).length) {
@@ -149,9 +155,10 @@ function checkCard(c) {
   }
   const L = c.last, f = L.forecast || {}, o = L.observed || {};
   const yes = (b) => (b ? "yes" : "no");
+  const r12 = (L.noaa || []).find((x) => x.line === "r1_r2");
   const rows = [
     ["Peak Kp", `forecast ${kpText(f.kp_max)}`, `measured ${kpText(o.kp_max)}${L.kp_max_error != null ? ` (${L.kp_max_error > 0 ? "+" : ""}${L.kp_max_error})` : ""}`],
-    ["R1 to R2 radio blackout", f.p_r1_r2 == null ? "not given" : `${f.p_r1_r2}%`, o.r_max == null ? "not read" : `${yes(o.r_max >= 1 && o.r_max <= 2)} (largest flare ${o.flare_max || "none"})`],
+    ["R1 to R2 radio blackout", f.p_r1_r2 == null ? "not given" : `${f.p_r1_r2}%`, !r12 ? "not read" : `${yes(r12.outcome)} (largest flare ${o.flare_max || "none"})`],
     ["R3 or stronger", f.p_r3_plus == null ? "not given" : `${f.p_r3_plus}%`, o.r_max == null ? "not read" : yes(o.r_max >= 3)],
     ["S1 or stronger", f.p_s1_plus == null ? "not given" : `${f.p_s1_plus}%`, o.s_max == null ? "not read" : yes(o.s_max >= 1)],
   ];
@@ -166,8 +173,9 @@ function checkCard(c) {
 
 function rulesList(rules) {
   return (rules || []).map((r) => {
-    const src = (r.sources || []).map((s) => `<a href="${esc(s.url)}" rel="noopener">${esc(s.label)}</a>${s.quote ? `: “${esc(s.quote)}”` : ""}`).join("; ");
-    return `<li><b>${esc(r.name)}</b> (${esc(r.effect)}). <i>${esc(r.applies)}</i> ${esc(r.rule)}${src ? ` <span class="swx-src">Sources: ${src}.</span>` : ""}</li>`;
+    const src = (r.sources || []).map((s) => `<a href="${esc(s.url)}" rel="noopener">${esc(s.label)}</a>${s.quote ? `: “${esc(s.quote)}”` : ""}${s.says ? `${s.quote ? ";" : ":"} ${esc(s.says)}` : ""}${s.status ? ` (${esc(s.status)})` : ""}`).join("; ");
+    const open = (r.unverified || []).map((u) => esc(u)).join(" ");
+    return `<li><b>${esc(r.name)}</b> (${esc(r.effect)}). <i>${esc(r.applies)}</i> ${esc(r.rule)}${src ? ` <span class="swx-src">Sources: ${src}.</span>` : ""}${open ? ` <span class="swx-src">Not verified: ${open}</span>` : ""}</li>`;
   }).join("");
 }
 

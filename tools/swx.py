@@ -45,67 +45,220 @@ DAYS = 3
 STEP_MIN = 10                      # sun sampling step for daylight and darkness shares
 DARK_SUN_ALT = -12.0               # the sun's altitude under which Vis counts the sky as dark (its low-light rule)
 
-# NOAA's G scale gives the geomagnetic latitude at which aurora "has been seen" at each level; the Kp rows above
-# them are NOAA's Kp-to-latitude table for the aurora's equatorward edge. Highest latitude first.
-AURORA_LEVELS = [
-    {"min_lat": 66.5, "kp": 0, "g": 0}, {"min_lat": 64.5, "kp": 1, "g": 0}, {"min_lat": 62.4, "kp": 2, "g": 0},
-    {"min_lat": 60.4, "kp": 3, "g": 0}, {"min_lat": 58.3, "kp": 4, "g": 0}, {"min_lat": 56.3, "kp": 5, "g": 1},
-    {"min_lat": 55.0, "kp": 6, "g": 2}, {"min_lat": 50.0, "kp": 7, "g": 3}, {"min_lat": 45.0, "kp": 8, "g": 4},
-    {"min_lat": 40.0, "kp": 9, "g": 5},
-]
-AURORA_MIN_LAT = 40.0
-POLAR_MIN_LAT = 60.0               # polar cap absorption: poleward of about this magnetic latitude
+# NOAA's table of the aurora's average equatorward boundary at local midnight, in corrected magnetic latitude, for
+# Kp 0 to 9. NOAA adds that the aurora can be seen with that boundary 4 or 5 degrees poleward of the observer; Vis
+# takes the smaller figure. A level reaches a point when the point is at or above the boundary less the margin.
+AURORA_BOUNDARY = [66.5, 64.5, 62.4, 60.4, 58.3, 56.3, 54.2, 52.2, 50.1, 48.1]
+AURORA_VIEW_MARGIN = 4.0
+KP_G = {5: 1, 6: 2, 7: 3, 8: 4, 9: 5}
+AURORA_LEVELS = [{"min_lat": round(b - AURORA_VIEW_MARGIN, 1), "boundary": b, "kp": kp, "g": KP_G.get(kp, 0)}
+                 for kp, b in enumerate(AURORA_BOUNDARY)]                  # highest latitude first
+AURORA_MIN_LAT = AURORA_LEVELS[-1]["min_lat"]                              # 44.1: the Kp 9 boundary less the margin
+AURORA_SEEN_MIN_LAT = 40.0         # NOAA's G5 line: the lowest latitude at which aurora "has been seen"
+POLAR_MIN_LAT = 64.0               # polar cap absorption: geomagnetic latitudes above this (ITU-R P.531-16, 6.2)
+POLAR_SUN_ALT = 10.0               # NOAA's absorption model: day above +10 degrees of sun, night below -10
 STORM_HF_G2_LAT = 55.0             # NOAA's G2 line "HF radio propagation can fade at higher latitudes"
+STORM_AREA_LAT = {2: 55.0, 3: 50.0}   # NOAA's training tool: "area of impact primarily poleward of" this latitude
 SCINT_MAX_LAT = 20.0               # low-latitude scintillation band, each side of the magnetic equator
-SCINT_CREST_LAT = 10.0             # from here to SCINT_MAX_LAT: the anomaly crests
+SCINT_CREST_LAT = 10.0             # from here to SCINT_MAX_LAT: the anomaly crests, centred near 15 degrees
+SCINT_LOCAL_HOURS = {"from": 19.0, "peak_from": 21.0, "peak_to": 22.0, "to": 24.5}   # local solar time
 
 G_NAMES = {1: "G1 (minor)", 2: "G2 (moderate)", 3: "G3 (strong)", 4: "G4 (severe)", 5: "G5 (extreme)"}
 
-# Low-latitude scintillation season by longitude sector: the months in which the published climatologies put the
-# highest and the lowest occurrence of post-sunset irregularities. Longitudes are east-positive, lon_w to lon_e.
+# Low-latitude scintillation climatology by longitude sector. Each row is the percentage of DMSP evening passes
+# (848 km up, 19.6 to 21.7 h local time, 1989 to 2004, every year and every level of solar and geomagnetic activity)
+# that met at least one plasma bubble, January to December: passes with bubbles over passes, Tables 3 and 2 of Gentile,
+# Burke and Rich (2006), for the 15-degree longitude bins that hold Vis's points. The table's row labels are read as
+# each bin's east edge. Longitudes are east-positive, lon_w to lon_e. A longitude outside every sector has no
+# climatology here and the line says so.
 SCINT_SECTORS = [
-    {"id": "america", "name": "American and Atlantic sector", "lon_w": -100.0, "lon_e": -20.0,
-     "high": [10, 11, 12, 1, 2, 3], "low": [5, 6, 7, 8]},
-    {"id": "africa", "name": "African sector", "lon_w": -20.0, "lon_e": 52.0,
-     "high": [3, 4, 9, 10], "low": [12, 1]},
-    {"id": "asia", "name": "Indian and Southeast Asian sector", "lon_w": 52.0, "lon_e": 135.0,
-     "high": [3, 4, 9, 10], "low": [6, 7, 12, 1]},
-    {"id": "pacific", "name": "Pacific sector", "lon_w": 135.0, "lon_e": -100.0,
-     "high": [4, 5, 6, 7, 8, 9], "low": [11, 12, 1, 2]},
+    {"id": "venezuela", "name": "Venezuelan sector (75° to 60° W)", "lon_w": -75.0, "lon_e": -60.0,
+     "bins": {"75-60W": [34, 25, 21, 3, 0, 0, 1, 2, 11, 24, 33, 35]}},
+    {"id": "west-africa", "name": "West African sector (15° W to 15° E)", "lon_w": -15.0, "lon_e": 15.0,
+     "bins": {"15W-0": [7, 16, 31, 35, 20, 6, 11, 23, 36, 34, 18, 7],
+              "0-15E": [4, 9, 32, 36, 19, 10, 13, 18, 29, 27, 13, 4]}},
+    {"id": "east-africa", "name": "East African sector (15° to 42° E)", "lon_w": 15.0, "lon_e": 42.0,
+     "bins": {"15-30E": [4, 9, 20, 28, 11, 3, 5, 12, 19, 18, 10, 3],
+              "30-45E": [7, 13, 20, 20, 4, 1, 1, 4, 13, 16, 12, 4]}},
+    {"id": "red-sea", "name": "Red Sea and Gulf of Aden sector (42° to 60° E)", "lon_w": 42.0, "lon_e": 60.0,
+     "bins": {"30-45E": [7, 13, 20, 20, 4, 1, 1, 4, 13, 16, 12, 4],
+              "45-60E": [9, 17, 16, 12, 2, 0, 1, 3, 11, 14, 10, 4]}},
+    {"id": "southeast-asia", "name": "Southeast Asian sector (90° to 135° E)", "lon_w": 90.0, "lon_e": 135.0,
+     "bins": {"90-105E": [2, 8, 16, 12, 5, 1, 2, 6, 13, 12, 2, 1],
+              "105-120E": [2, 6, 17, 10, 6, 1, 3, 7, 13, 9, 2, 1],
+              "120-135E": [2, 5, 12, 11, 6, 1, 4, 7, 13, 7, 1, 0]}},
 ]
+# Season class of a month, against the sector's own highest month (the two cut-offs are Vis's own).
+SCINT_HIGH_SHARE = 2 / 3
+SCINT_LOW_SHARE = 1 / 5
+
+# Where each rule comes from. `quote` is the source's own words (US Government text only); `says` is a paraphrase.
+# `status` says how the source was read: in full, as an archived copy, or as its abstract only.
+READ, ARCHIVED, ABSTRACT = "read 11 Dec 2026", "archived copy, read 11 Dec 2026", "abstract only, read 11 Dec 2026"
+NOAA_SCALES = "https://www.spaceweather.gov/noaa-scales-explanation"
+DRAP_DOC = "https://www.spaceweather.gov/content/global-d-region-absorption-prediction-documentation"
+P531 = "https://www.itu.int/rec/R-REC-P.531/en"
+GENTILE = "https://angeo.copernicus.org/articles/24/163/2006/angeo-24-163-2006.pdf"
+XIONG = "https://angeo.copernicus.org/articles/28/1647/2010/angeo-28-1647-2010.pdf"
+WAYBACK = "https://web.archive.org/web/"
+
+
+def _src(label, url, status, quote=None, says=None):
+    s = {"label": label, "url": url, "status": status}
+    if quote:
+        s["quote"] = quote
+    if says:
+        s["says"] = says
+    return s
+
 
 RULES = [
     {"id": "hf-flare", "effect": "HF radio", "name": "Radio blackout in daylight",
      "applies": "Every point, in its daylight hours.",
      "rule": "A solar flare absorbs HF radio only on the sunlit side of the Earth. NOAA gives the chance of at "
-             "least one R1 to R2 flare in the UTC day. Flares come at any hour, so Vis takes the chance of at least "
-             "one while the sun is up at the point: 1 - (1 - p)^f, with p NOAA's chance and f the share of the UTC "
-             "day with the sun above the horizon there. The effect weakens toward sunrise and sunset.",
-     "sources": []},
+             "least one R1 to R2 (M-class) flare in the UTC day; its chance of R3 or stronger (X-class) is a "
+             "separate figure, not a share of the first. Flares come at any hour, so Vis takes the chance of at "
+             "least one while the sun is up at the point: 1 - (1 - p)^f, with p NOAA's chance and f the share of "
+             "the UTC day with the sun above the horizon there. The effect weakens toward sunrise and sunset.",
+     "sources": [
+         _src("NOAA Space Weather Scales, R1", NOAA_SCALES, READ,
+              quote="Weak or minor degradation of HF radio communication on sunlit side"),
+         _src("NOAA SWPC, D-Region Absorption Prediction documentation", DRAP_DOC, READ,
+              quote="reaching zero at the day/night terminator. The night-side of the Earth is unaffected.",
+              says="the highest affected frequency falls off from the point under the sun as the 0.75 power of the "
+                   "cosine of the sun's zenith angle"),
+         _src("NOAA SWPC forecast verification, M-class flares",
+              WAYBACK + "20100329093544/http://www.swpc.noaa.gov/forecast_verification/mFlare.html", ARCHIVED,
+              quote="likelihood of an M class x-ray flare occurring within the specified 24-hour day"),
+         _src("NOAA SWPC 3-day forecast of 10 May 2024, 00:30 UTC",
+              "https://www.ngdc.noaa.gov/stp/space-weather/swpc-products/daily_reports/3day_forecast/2024/05/"
+              "202405100030three_day_forecast.txt", READ,
+              says="R1 to R2 95% and R3 or stronger 60% for the same day, so the two are not exclusive classes"),
+     ],
+     "unverified": ["NOAA's current pages do not define the two percentages; the definition rests on the archived "
+                    "verification page and on the figures matching NOAA's M-class and X-class chances on the day "
+                    "checked.",
+                    "Whether NOAA counts a day with only an X-class flare toward R1 to R2.",
+                    "That flares come at a steady rate through the day is Vis's assumption."]},
     {"id": "storm", "effect": "HF radio and GPS", "name": "Geomagnetic storm",
      "applies": "Every point at G3 or stronger; from G2 at 55° magnetic latitude and above.",
      "rule": "NOAA's scale names intermittent satellite navigation and HF radio problems from G3, with no latitude "
-             "limit, and HF fading at higher latitudes from G2. Vis shows NOAA's own chance of that level for the "
-             "day, unchanged.",
-     "sources": []},
+             "limit, and HF fading at higher latitudes from G2. NOAA's forecaster training material places the main "
+             "area of impact poleward of 55° geomagnetic latitude at Kp 6 (G2) and 50° at Kp 7 (G3); at a point "
+             "equatorward of that the line is still shown, and says so. Vis shows NOAA's own chance of that level "
+             "for the day, unchanged: NOAA's storm classes are exclusive classes of the day's highest level, so the "
+             "chance of a level or stronger is the sum of the classes from it upward.",
+     "sources": [
+         _src("NOAA Space Weather Scales, G3", NOAA_SCALES, READ, quote="HF radio may be intermittent",
+              says="with intermittent satellite navigation problems, and no latitude limit"),
+         _src("NOAA Space Weather Scales, G2", NOAA_SCALES, READ,
+              quote="HF radio propagation can fade at higher latitudes"),
+         _src("NOAA National Weather Service, space weather training tool",
+              "https://training.weather.gov/nwstc/spacewx/wmo/tool.html", READ,
+              quote="Kp>5: Area of impact primarily poleward of 60 degrees Geomagnetic Latitude.",
+              says="the same line gives 55 degrees for Kp>6, 50 for Kp>7, 45 for Kp>8 and 40 for Kp>9"),
+         _src("NOAA SWPC forecast verification, geomagnetic probabilities",
+              WAYBACK + "20090826172037/http://www.swpc.noaa.gov/forecast_verification/magProb.html", ARCHIVED,
+              quote="The geomagnetic category assigned to a day is determined by the highest observed k-index"),
+         _src("NOAA SWPC geomagnetic forecast of 9 May 2024",
+              "https://www.ngdc.noaa.gov/stp/space-weather/swpc-products/daily_reports/geomag_forecast/2024/05/"
+              "20240509geomag_forecast.txt", READ,
+              says="for 11 May: active 01, minor 15, moderate 30, strong to extreme 55; figures that rise with "
+                   "severity and sum past 100 cannot be 'at least' chances, so the classes are exclusive"),
+     ],
+     "unverified": ["The Kp range behind each of NOAA's four classes is not stated in the product; Vis reads minor "
+                    "as G1, moderate as G2, and strong to extreme as G3 to G5, from the G scale.",
+                    "Whether the training tool's 'Kp>6' means Kp 6 or above it; Vis reads it as G2, which matches "
+                    "the 55° the G scale itself gives at G2."]},
     {"id": "aurora", "effect": "Night light", "name": "Aurora",
-     "applies": "Points at 40° magnetic latitude and above, in their dark hours.",
-     "rule": "NOAA's scale gives the magnetic latitude at which aurora has been seen at each storm level: 55° at "
-             "G2, 50° at G3, 45° at G4, 40° at G5. Vis takes the lowest level whose latitude reaches the point and "
-             "shows NOAA's chance of that level, when the point has dark hours that day. Below 40° nothing is claimed.",
-     "sources": []},
+     "applies": "Points at 44° magnetic latitude and above, in their dark hours.",
+     "rule": "NOAA's table gives the average equatorward boundary of the aurora at local midnight for each Kp, "
+             "from 66.5° magnetic latitude at Kp 0 to 48.1° at Kp 9, and says the aurora can be seen with that "
+             "boundary 4 or 5 degrees poleward of the observer. Vis takes the lowest Kp whose boundary, less 4°, "
+             "reaches the point: aurora in view toward the pole, not overhead. From Kp 5 that is a storm level, and "
+             "Vis shows NOAA's chance of it when the point has dark hours that day; below Kp 5 NOAA gives a forecast "
+             "Kp and no chance, and so does Vis. NOAA's scale also names latitudes at which aurora has been seen at "
+             "each storm level, down to 40° at G5. Those are the furthest sightings, not the usual reach; Vis names "
+             "them as that and makes no line from them. Cloud is not counted.",
+     "sources": [
+         _src("NOAA SWPC, Tips on Viewing the Aurora (table of auroral boundaries against Kp)",
+              WAYBACK + "20110101135008/http://www.swpc.noaa.gov/Aurora/index.html", ARCHIVED,
+              quote="The average equatorward boundary of the midnight aurora is shown",
+              says="magnetic latitude 66.5, 64.5, 62.4, 60.4, 58.3, 56.3, 54.2, 52.2, 50.1 and 48.1 degrees for Kp 0 "
+                   "to 9, in corrected magnetic latitude"),
+         _src("NOAA SWPC, Tips on Viewing the Aurora (how far away it can be seen)",
+              WAYBACK + "20110101135008/http://www.swpc.noaa.gov/Aurora/index.html", ARCHIVED,
+              quote="visible even when its boundary is 4 or 5 degrees poleward"),
+         _src("NOAA Space Weather Scales, G3", NOAA_SCALES, READ,
+              quote="aurora has been seen as low as Illinois and Oregon (typically 50° geomagnetic lat.)",
+              says="the same line gives 55° at G2, 45° at G4 and 40° at G5"),
+     ],
+     "unverified": ["The table's origin, the Handbook of Geophysics and the Space Environment (1985), was not opened.",
+                    "The table is in corrected magnetic latitude and Vis's points are in quasi-dipole latitude. The "
+                    "two are close at these latitudes; the difference was not measured here."]},
     {"id": "polar", "effect": "HF radio", "name": "Polar absorption",
-     "applies": "Points at 60° magnetic latitude and above.",
-     "rule": "Solar protons absorb HF radio over the polar regions, day and night, for a day or more. Vis shows "
-             "NOAA's chance of an S1 or stronger proton event, unchanged, at points inside that region only.",
-     "sources": []},
+     "applies": "Points at 64° magnetic latitude and above.",
+     "rule": "Solar protons absorb HF radio over the polar caps for a day or more. ITU-R places polar cap "
+             "absorption at geomagnetic latitudes above 64°. NOAA's absorption model gives about six times less "
+             "absorption in darkness than in daylight for the same proton flux, with daylight counted from 10° of "
+             "sun above the horizon and darkness from 10° below. Vis shows NOAA's chance of an S1 or stronger "
+             "proton event, unchanged, at points inside that region only, with the share of the UTC day the point "
+             "spends in that daylight and in that darkness.",
+     "sources": [
+         _src("NOAA Space Weather Scales, S1", NOAA_SCALES, READ,
+              quote="Minor impacts on HF radio in the polar regions"),
+         _src("Recommendation ITU-R P.531-16 (09/2025), section 6.2", P531, READ,
+              says="polar cap absorption occurs at geomagnetic latitudes greater than 64 degrees"),
+         _src("NOAA SWPC, D-Region Absorption Prediction documentation", DRAP_DOC, READ,
+              quote="effective for the solar elevation angle greater than 10o or smaller than -10o",
+              says="absorption at 30 MHz is 0.115 times the square root of the proton flux by day and 0.020 times by "
+                   "night (at different energy thresholds), so about a sixth by night; the page gives no latitude "
+                   "for the edge of the polar cap"),
+         _src("NOAA SWPC forecast verification, proton events",
+              WAYBACK + "20100527180619/http://www.swpc.noaa.gov/forecast_verification/Proton.html", ARCHIVED,
+              quote="proton flux would be above the 10 pfu event threshold on a given day"),
+     ],
+     "unverified": ["The edge of the polar cap moves toward the equator in storms. NOAA's model sets it by Kp from "
+                    "Sauer and Wilkinson (2008), which was not read; Vis uses the one fixed latitude."]},
     {"id": "scint", "effect": "GPS and satellite links", "name": "After-sunset scintillation",
-     "applies": "Points within 20° of the magnetic equator, from sunset to about local midnight.",
+     "applies": "Points within 20° of the magnetic equator, from about 19:00 to 00:30 local solar time.",
      "rule": "Climatology, not a forecast: NOAA's forecast carries no scintillation product. Near the magnetic "
-             "equator the ionosphere breaks into irregularities after sunset in a season that depends on longitude, "
-             "and GPS and UHF and L-band satellite signals flicker (scintillate) through them. Vis names the "
-             "point's season for the month and the night's window, and gives no probability.",
-     "sources": []},
+             "equator the ionosphere breaks into irregularities (plasma bubbles) after sunset in a season that "
+             "depends on longitude, and GPS and UHF and L-band satellite signals flicker (scintillate) through "
+             "them. For the point's longitude sector and the month, Vis gives the share of DMSP satellite evening "
+             "passes from 1989 to 2004 that met at least one bubble. It calls the month in season when that share "
+             "is at least two thirds of the sector's highest month, out of season at one fifth or less, and between "
+             "seasons otherwise; the two cut-offs are Vis's own. The share is an all-years figure counted 848 km "
+             "up: it is not a chance for tonight, it under-counts what a receiver on the ground meets, and it rises "
+             "and falls with solar activity. Scintillation is strongest under the anomaly crests, about 15° either "
+             "side of the magnetic equator; Vis marks points from 10° to 20°. A geomagnetic storm more often "
+             "suppresses it in season and can set it off out of season. No probability is given.",
+     "sources": [
+         _src("Recommendation ITU-R P.531-16 (09/2025), section 5.2.1", P531, READ,
+              quote="the other centred within ± 20° of the magnetic equator"),
+         _src("Recommendation ITU-R P.531-16 (09/2025), section 5.2.2", P531, READ,
+              says="an event starts after local ionospheric sunset and lasts from 30 minutes to hours; activity "
+                   "peaks around the vernal equinox and is high at the autumnal equinox"),
+         _src("Gentile, Burke and Rich (2006), A global climatology for equatorial plasma bubbles in the topside "
+              "ionosphere, Annales Geophysicae 24, 163-172", GENTILE, READ,
+              says="Tables 2 and 3 give passes and passes with bubbles by month and 15-degree longitude bin; the "
+                   "rate rises from near zero at about 19.3 h local time to its highest near 21.0 h; not every "
+                   "bubble reaches 848 km, least of all at solar minimum"),
+         _src("Xiong and others (2010), Annales Geophysicae 28, 1647-1658", XIONG, READ,
+              says="a fast rise after 19:00 local time, a peak at about 21:00 to 22:00 and an end near 00:30; the "
+                   "worldwide rate grows with the solar flux index, about 12 to 14% of passes at 110 to 120 against "
+                   "30% at 200"),
+         _src("Aarons (1982), Global morphology of ionospheric scintillations, Proceedings of the IEEE 70",
+              "https://doi.org/10.1109/PROC.1982.12314", ABSTRACT,
+              says="the strongest scintillation of the 1979 to 1981 solar maximum was near the anomaly peaks, about "
+                   "15 degrees either side of the magnetic equator"),
+         _src("Tsunoda (1985), Journal of Geophysical Research 90", "https://doi.org/10.1029/JA090iA01p00447", ABSTRACT,
+              says="the season at a longitude follows from when the sunset line runs along the magnetic field"),
+     ],
+     "unverified": ["The climatology table's row labels are read as each 15-degree bin's east edge; if they are bin "
+                    "centres every sector shifts by 7.5° of longitude.",
+                    "No published table of scintillation at L-band on the ground, by sector and month and at "
+                    "today's solar flux, was found; the satellite count is the nearest citable figure."]},
 ]
 
 
@@ -253,7 +406,9 @@ def sun_shares(lat: float, lon: float, day: str) -> dict:
     per_w = len(ts) // 8
     dark = [sum(STEP_MIN for a in alts[w * per_w:(w + 1) * per_w] if a < DARK_SUN_ALT) for w in range(8)]
     return {"sunlit_share": round(sum(up) / len(up), 3), "sunlit": spans, "dark_min_by_window": dark,
-            "dark_min": sum(dark)}
+            "dark_min": sum(dark),
+            "day10_share": round(sum(a > POLAR_SUN_ALT for a in alts) / len(alts), 3),
+            "night10_share": round(sum(a < -POLAR_SUN_ALT for a in alts) / len(alts), 3)}
 
 
 def p_in_share(p_day: float, share: float) -> float:
@@ -273,9 +428,9 @@ def _term(p: float) -> str:
 
 def band(qd: float) -> str:
     a = abs(qd)
-    if a >= POLAR_MIN_LAT:
+    if a >= AURORA_LEVELS[0]["min_lat"]:        # the aurora is in view here even at Kp 0, by NOAA's table
         return "auroral"
-    if a >= AURORA_MIN_LAT:
+    if a >= AURORA_SEEN_MIN_LAT:
         return "middle"
     if a > SCINT_MAX_LAT:
         return "low"
@@ -291,18 +446,33 @@ def aurora_level(qd: float) -> dict | None:
     return next((lv for lv in AURORA_LEVELS if abs(qd) >= lv["min_lat"]), None)
 
 
-def scint_sector(lon: float) -> dict:
+def scint_sector(lon: float) -> dict | None:
     for s in SCINT_SECTORS:
         w, e = s["lon_w"], s["lon_e"]
         if (w <= lon < e) if w < e else (lon >= w or lon < e):
             return s
-    return SCINT_SECTORS[0]
+    return None
+
+
+def scint_rates(sector: dict) -> list[tuple[int, int]]:
+    """The sector's lowest and highest bin for each month, January first."""
+    rows = list(sector["bins"].values())
+    return [(min(r[m] for r in rows), max(r[m] for r in rows)) for m in range(12)]
 
 
 def scint_season(lon: float, month: int) -> dict:
+    """The month's season class in the point's sector, with the climatology rate behind it. The class compares the
+    month's highest bin with the sector's highest month."""
     s = scint_sector(lon)
-    cls = "high" if month in s["high"] else "low" if month in s["low"] else "between"
-    return {"sector": s["id"], "sector_name": s["name"], "season": cls}
+    if s is None:
+        return {"sector": None, "sector_name": None, "season": None, "rate_lo": None, "rate_hi": None,
+                "sector_max": None}
+    rates = scint_rates(s)
+    top = max(hi for _, hi in rates)
+    lo, hi = rates[month - 1]
+    cls = "high" if hi >= SCINT_HIGH_SHARE * top else "low" if hi <= SCINT_LOW_SHARE * top else "between"
+    return {"sector": s["id"], "sector_name": s["name"], "season": cls, "rate_lo": lo, "rate_hi": hi,
+            "sector_max": top}
 
 
 def hf_flare_line(day: dict, sun: dict) -> dict:
@@ -326,6 +496,7 @@ def hf_flare_line(day: dict, sun: dict) -> dict:
 def storm_line(day: dict, qd: float) -> dict:
     level = 2 if abs(qd) >= STORM_HF_G2_LAT else 3
     line = {"rule": "storm", "level": level, "p": None, "term": None,
+            "area_lat": STORM_AREA_LAT[level], "in_area": abs(qd) >= STORM_AREA_LAT[level],
             "noaa": {"g_max": day.get("g_max"), "kp_max": day.get("kp_max")}}
     p = p_g_at_least(day, level)
     if p is None:
@@ -367,9 +538,10 @@ def aurora_line(day: dict, qd: float, sun: dict) -> dict | None:
     return line
 
 
-def polar_line(day: dict) -> dict:
+def polar_line(day: dict, sun: dict) -> dict:
     p = _pct(day.get("p_s1_plus"))
-    line = {"rule": "polar", "p": None, "term": None, "noaa": {"p_s1_plus": day.get("p_s1_plus")}}
+    line = {"rule": "polar", "p": None, "term": None, "noaa": {"p_s1_plus": day.get("p_s1_plus")},
+            "day_share": sun["day10_share"], "night_share": sun["night10_share"]}
     if p is None:
         line["state"] = "no-forecast"
         return line
@@ -379,20 +551,24 @@ def polar_line(day: dict) -> dict:
 
 def scint_line(lat: float, lon: float, qd: float, day: str) -> dict:
     d = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
-    n = astro.night(lat, lon, d)
-    midnight = utc(n["local_noon_utc"]) + timedelta(hours=12)
+    noon = d + timedelta(hours=12 - lon / 15.0)                 # local solar noon of that date
+    window = {k: iso(noon + timedelta(hours=h - 12.0)) for k, h in SCINT_LOCAL_HOURS.items()}
     return {"rule": "scint", "state": "climatology", "p": None, "term": None, **scint_season(lon, d.month),
-            "crest": abs(qd) >= SCINT_CREST_LAT, "window": {"from": n.get("sunset_dusk"), "to": iso(midnight)}}
+            "crest": abs(qd) >= SCINT_CREST_LAT, "window": window}
 
 
 def not_claimed(qd: float) -> list[dict]:
     a, out = abs(qd), []
     if a < AURORA_MIN_LAT:
-        out.append({"rule": "aurora", "why": f"NOAA's scale places aurora no lower than 40° magnetic latitude, at "
-                                             f"its highest level; this point is at {a:.0f}°."})
+        why = (f"By NOAA's table the aurora's average boundary at Kp 9 is at {AURORA_BOUNDARY[-1]}° magnetic "
+               f"latitude, in view from about {AURORA_MIN_LAT:.0f}°; this point is at {a:.0f}°. ")
+        why += ("NOAA's scale records aurora seen as low as 40° in the strongest storms (G5): the furthest sightings, "
+                "not the usual reach." if a >= AURORA_SEEN_MIN_LAT else
+                "NOAA's scale records no sighting below 40°, even in the strongest storms.")
+        out.append({"rule": "aurora", "why": why})
     if a < POLAR_MIN_LAT:
-        out.append({"rule": "polar", "why": f"Polar absorption stays poleward of about 60° magnetic latitude; this "
-                                            f"point is at {a:.0f}°."})
+        out.append({"rule": "polar", "why": f"Polar cap absorption belongs to geomagnetic latitudes above "
+                                            f"{POLAR_MIN_LAT:.0f}°; this point is at {a:.0f}°."})
     if a > SCINT_MAX_LAT:
         out.append({"rule": "scint", "why": f"After-sunset scintillation belongs to the band within about 20° of "
                                             f"the magnetic equator; this point is at {a:.0f}°."})
@@ -427,7 +603,7 @@ def build_point(row: dict, days: list[dict]) -> dict:
         if a:
             lines.append(a)
         if abs(qd) >= POLAR_MIN_LAT:
-            lines.append(polar_line(day))
+            lines.append(polar_line(day, sun))
         if abs(qd) <= SCINT_MAX_LAT:
             lines.append(scint_line(row["lat"], row["lon"], qd, day["day"]))
         out["days"].append({"day": day["day"], "lines": lines})
@@ -558,7 +734,13 @@ def check_day(day_doc: dict, rec: dict, idx: int, rows: list[dict]) -> dict:
         if p is not None and happened is not None:
             noaa.append({"line": name, "p": round(p, 3), "outcome": int(bool(happened))})
     r, s, g = _num(obs["r_max"]), _num(obs["s_max"]), _num(obs["g_max"])
-    add("r1_r2", _pct(f.get("p_r1_r2")), None if r is None else 1 <= r <= 2)
+    # NOAA's R1 to R2 chance is the chance of an M-class flare that day, and is not exclusive of R3 or stronger: on a
+    # day that reached R3 it counts only if the day's flare list holds an M-class flare, and is left out if the list
+    # is missing.
+    m_flare = any(str(x.get("class", ""))[:1] == "M" for x in flares)
+    listed = isinstance(day_doc.get("flares_m_plus"), list)
+    r12 = None if r is None else (r >= 1) if r <= 2 else (m_flare if listed else None)
+    add("r1_r2", _pct(f.get("p_r1_r2")), r12)
     add("r3_plus", _pct(f.get("p_r3_plus")), None if r is None else r >= 3)
     add("s1_plus", _pct(f.get("p_s1_plus")), None if s is None else s >= 1)
     for lvl in (1, 2, 3):

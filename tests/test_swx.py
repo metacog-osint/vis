@@ -156,8 +156,8 @@ class Rules(unittest.TestCase):
             a = abs(p["qd"])
             rules = {ln["rule"] for ln in p["days"][0]["lines"]}
             unclaimed = {n["rule"] for n in p["not_claimed"]}
-            self.assertEqual("aurora" in rules, a >= 40, p["id"])
-            self.assertEqual("polar" in rules, a >= 60, p["id"])
+            self.assertEqual("aurora" in rules, a >= 44.1, p["id"])
+            self.assertEqual("polar" in rules, a >= 64, p["id"])
             self.assertEqual("scint" in rules, a <= 20, p["id"])
             self.assertFalse(rules & unclaimed, p["id"])
             self.assertEqual(rules | unclaimed, {"hf-flare", "storm", "aurora", "polar", "scint"}, p["id"])
@@ -177,13 +177,32 @@ class Rules(unittest.TestCase):
         edge = line(point(self.docp, "ENKR"), "storm", day=2)          # 55 degrees and above: from G2
         self.assertEqual((edge["level"], edge["p"]), (2, 0.06))
 
-    def test_aurora_level_follows_noaas_scale_latitudes(self):
-        need = {pid: line(point(self.docp, pid), "aurora")["needs_g"] for pid in ("UMKK", "EYVI", "UKBB", "UKOO")}
-        self.assertEqual(need, {"UMKK": 3, "EYVI": 3, "UKBB": 4, "UKOO": 5})
-        g3 = line(point(self.docp, "UMKK"), "aurora", day=2)
-        self.assertEqual((g3["state"], g3["p"], g3["term"]), ("ok", 0.01, "almost_no_chance"))
+    def test_aurora_level_follows_noaas_kp_table_less_its_viewing_margin(self):
+        from tic_doctrine import likelihood
+        # NOAA's boundaries for Kp 0 to 9, each less 4 degrees: in view, not overhead.
+        self.assertEqual([lv["min_lat"] for lv in swx.AURORA_LEVELS],
+                         [62.5, 60.5, 58.4, 56.4, 54.3, 52.3, 50.2, 48.2, 46.1, 44.1])
+        self.assertEqual([(lv["kp"], lv["g"]) for lv in swx.AURORA_LEVELS[5:]], [(5, 1), (6, 2), (7, 3), (8, 4), (9, 5)])
+        need = {pid: line(point(self.docp, pid), "aurora")["needs_kp"] for pid in ("ENKR", "UMKK", "EYVI", "UKBB")}
+        self.assertEqual(need, {"ENKR": 0, "UMKK": 6, "EYVI": 6, "UKBB": 8})
+        g2 = line(point(self.docp, "UMKK"), "aurora", day=2)           # NOAA's moderate plus strong-to-extreme
+        self.assertEqual((g2["state"], g2["needs_g"], g2["p"], g2["p_kind"]), ("ok", 2, 0.06, "noaa"))
+        self.assertEqual(g2["term"], likelihood.term_for(0.06)["id"])
         g4 = line(point(self.docp, "UKBB"), "aurora", day=2)           # NOAA gives one figure for G3 to G5
         self.assertEqual((g4["state"], g4["p_kind"]), ("ceiling", "ceiling"))
+
+    def test_the_furthest_sightings_make_no_aurora_line(self):
+        odesa = point(self.docp, "UKOO")                               # 42 degrees: inside NOAA's "seen as low as"
+        self.assertIsNone(line(odesa, "aurora"))
+        why = next(n["why"] for n in odesa["not_claimed"] if n["rule"] == "aurora")
+        self.assertIn("furthest sightings", why)
+        pyongyang = next(n["why"] for n in point(self.docp, "ZKPY")["not_claimed"] if n["rule"] == "aurora")
+        self.assertIn("no sighting below 40", pyongyang)
+
+    def test_the_storm_line_says_when_a_point_is_outside_noaas_area_of_impact(self):
+        self.assertTrue(line(point(self.docp, "UMKK"), "storm")["in_area"])      # 51 degrees, G3 area from 50
+        low = line(point(self.docp, "HAAB"), "storm")
+        self.assertEqual((low["level"], low["area_lat"], low["in_area"]), (3, 50.0, False))
 
     def test_a_ceiling_above_five_percent_carries_no_term(self):
         cur = current(probabilities=True)
@@ -198,16 +217,39 @@ class Rules(unittest.TestCase):
         self.assertGreaterEqual(ln["dark_windows"], 5)
         polar = line(point(self.docp, "ENKR"), "polar")
         self.assertEqual((polar["p"], polar["term"], polar["p_kind"]), (0.01, "almost_no_chance", "noaa"))
+        self.assertEqual(polar["day_share"], 0.0)                      # the sun never reaches 10 degrees up in December
+        self.assertGreater(polar["night_share"], 0.5)
+        self.assertEqual(swx.POLAR_MIN_LAT, 64.0)
 
     def test_scintillation_is_climatology_with_a_window_and_no_probability(self):
         ven = line(point(self.doc, "SVMI"), "scint")
         self.assertEqual((ven["state"], ven["p"], ven["sector"], ven["season"], ven["crest"]),
-                         ("climatology", None, "america", "high", True))
+                         ("climatology", None, "venezuela", "high", True))
+        self.assertEqual((ven["rate_lo"], ven["rate_hi"], ven["sector_max"]), (35, 35, 35))      # December
         add = line(point(self.doc, "HAAB"), "scint")
-        self.assertEqual((add["sector"], add["crest"]), ("africa", False))
-        self.assertLess(add["window"]["from"], add["window"]["to"])
-        self.assertEqual(swx.scint_sector(170.0)["id"], "pacific")
-        self.assertEqual(swx.scint_sector(-150.0)["id"], "pacific")
+        self.assertEqual((add["sector"], add["season"], add["crest"]), ("east-africa", "low", False))
+        self.assertEqual((add["rate_lo"], add["rate_hi"]), (3, 4))
+        w = add["window"]                                              # 19:00, 21:00, 22:00 and 00:30 local solar time
+        self.assertTrue(w["from"] < w["peak_from"] < w["peak_to"] < w["to"])
+        self.assertEqual((swx.utc(w["to"]) - swx.utc(w["from"])).total_seconds(), 5.5 * 3600)
+        at = datetime(2026, 12, 11, 16, 25, tzinfo=timezone.utc)       # 38.8 E: 19:00 local solar time
+        self.assertLessEqual(abs((swx.utc(w["from"]) - at).total_seconds()), 60)
+
+    def test_the_season_class_comes_from_the_published_table(self):
+        for s in swx.SCINT_SECTORS:
+            self.assertTrue(all(len(row) == 12 and all(0 <= v <= 100 for v in row) for row in s["bins"].values()), s["id"])
+        months = lambda lon, cls: [m for m in range(1, 13) if swx.scint_season(lon, m)["season"] == cls]  # noqa: E731
+        self.assertEqual(months(-67.0, "high"), [1, 2, 10, 11, 12])    # Venezuela
+        self.assertEqual(months(-67.0, "low"), [4, 5, 6, 7, 8])
+        self.assertEqual(months(2.2, "high"), [3, 4, 9, 10])           # West Africa: the equinoxes
+        self.assertEqual(months(2.2, "low"), [1, 12])
+        self.assertEqual(months(121.2, "high"), [3, 4, 9, 10])         # Southeast Asia
+        self.assertEqual(swx.scint_season(43.2, 3)["sector"], "red-sea")
+        # A longitude with no stored climatology gets no season, never a borrowed one.
+        self.assertIsNone(swx.scint_sector(170.0))
+        self.assertEqual(swx.scint_season(170.0, 3)["season"], None)
+        ids = {(line(p, "scint") or {}).get("sector") for p in self.doc["points"] if abs(p["qd"]) <= 20}
+        self.assertNotIn(None, ids)                                    # every low-latitude point has a sector
 
     def test_every_probability_carries_its_icd_203_term(self):
         from tic_doctrine import likelihood
@@ -224,6 +266,13 @@ class Rules(unittest.TestCase):
             self.assertTrue(r["sources"], r["id"])                      # no rule without a written source
             for s in r["sources"]:
                 self.assertTrue(s["url"].startswith("https://") and s["label"], r["id"])
+                self.assertTrue(s.get("quote") or s.get("says"), s["label"])   # and what the source says
+                self.assertRegex(s["status"], r"^(read|archived copy, read|abstract only, read) 11 Dec 2026$")
+            self.assertTrue(r["unverified"], r["id"])                   # and what was not verified
+        by_id = {r["id"]: json.dumps(r) for r in self.docp["rules"]}
+        self.assertIn("4 or 5 degrees poleward", by_id["aurora"])
+        self.assertIn("greater than 64 degrees", by_id["polar"])
+        self.assertIn("Gentile", by_id["scint"])
 
 
 class ForecastCheck(unittest.TestCase):
@@ -294,6 +343,18 @@ class ForecastCheck(unittest.TestCase):
         out = {x["point"]: x["outcome"] for x in c["hf_flare"]}
         self.assertEqual((out["HAAB"], out["SVMI"]), (1, 0))
         self.assertEqual(next(x for x in c["noaa"] if x["line"] == "r1_r2")["outcome"], 1)
+
+    def test_r1_r2_is_the_chance_of_an_m_class_flare_and_not_exclusive_of_r3(self):
+        swx.store_forecast(self.forecast_for_the_10th(), self.hist)
+        rec, idx = swx.forecast_for("2026-12-10", swx._lines(self.hist / swx.FORECASTS))
+        got = lambda d: next((x["outcome"] for x in swx.check_day(d, rec, idx, self.rows)["noaa"]  # noqa: E731
+                              if x["line"] == "r1_r2"), None)
+        x_only = dict(self.day_record(flares=[{"class": "X1.2", "time": "2026-12-10T06:00:00Z"}]), r_max=3)
+        both = dict(self.day_record(flares=[{"class": "X1.2", "time": "2026-12-10T06:00:00Z"},
+                                            {"class": "M3.0", "time": "2026-12-10T09:00:00Z"}]), r_max=3)
+        unlisted = dict(self.day_record(), r_max=3)
+        del unlisted["flares_m_plus"]
+        self.assertEqual((got(x_only), got(both), got(unlisted)), (0, 1, None))
 
     def test_an_unreadable_day_file_is_tried_again(self):
         swx.store_forecast(self.forecast_for_the_10th(), self.hist)
