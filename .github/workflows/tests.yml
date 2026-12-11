@@ -31,6 +31,7 @@ jobs:
           python tests/test_store_writes.py
           python tests/test_site_output.py
           python tests/test_upstream_parsers.py
+          python tests/test_swx.py
       - name: Doctrine and kit copy
         run: python doctrine/kit/tic.py kitcheck
       # Live probes of the location sources (22 Nov 2026). Informational: a network problem never fails the check,

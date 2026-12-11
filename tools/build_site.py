@@ -41,6 +41,7 @@ INDEX_HTML = """<!doctype html>
   <link rel="alternate" type="application/feed+json" title="Vis: new items and level changes" href="feeds/feed.json">
   <link rel="alternate" type="application/atom+xml" title="Vis: Amber and Red forecasts" href="feeds/warnings.xml">
   <link rel="stylesheet" href="locdetail.css">
+  <link rel="stylesheet" href="swx.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -129,6 +130,62 @@ INDEX_HTML = """<!doctype html>
     </div>
     </div>
 
+    <div id="sec-space" data-tab-label="Space weather">
+    <section class="swx-card" id="space-weather" aria-labelledby="swx-title">
+      <h2 id="swx-title">Space weather outlook</h2>
+      <p class="swx-stamp" id="swx-stamp">Loading the outlook…</p>
+      <p class="small">What NOAA’s 3-day space weather forecast means at each forecast point for HF radio, GPS, satellite links and night light. NOAA’s numbers are NOAA’s. The lines by point are Vis’s reading of them by the written rules below: not an official forecast, and not for flight planning. Vis reads one file, <a href="https://noisefloor.theintelligence.company/" rel="noopener">Noisefloor</a>’s published space weather record, and never the sources behind it.</p>
+      <p id="swx-stale" class="stale" role="status" hidden></p>
+      <div id="swx-now"></div>
+      <details class="terms">
+        <summary>Terms in this section</summary>
+        <dl>
+          <dt>Space weather</dt><dd>Conditions on the sun and in the space around the Earth that disturb radio, satellite navigation and power systems on the ground.</dd>
+          <dt>G, R and S scales</dt><dd>NOAA’s three five-step scales: G for geomagnetic storms (disturbances of the Earth’s magnetic field), R for radio blackouts from solar flares, S for solar radiation storms (fast protons from the sun). 1 is minor, 5 extreme.</dd>
+          <dt>Kp</dt><dd>A 0 to 9 index of how disturbed the Earth’s magnetic field is over 3 hours, from stations worldwide. Kp 5 is G1, Kp 7 is G3, Kp 9 is G5.</dd>
+          <dt>HF radio</dt><dd>High frequency, 3 to 30 MHz: long-range radio that reaches past the horizon by bouncing off the ionosphere.</dd>
+          <dt>Ionosphere</dt><dd>The electrically charged upper atmosphere, about 60 to 1,000 km up. GPS and satellite signals pass through it; HF radio is reflected by it.</dd>
+          <dt>Magnetic latitude</dt><dd>Latitude measured from the Earth’s magnetic field, not its spin axis. Aurora and ionospheric effects follow it. Vis uses quasi-dipole latitude from the International Geomagnetic Reference Field.</dd>
+          <dt>Scintillation</dt><dd>Rapid flickering of a satellite signal’s strength and phase as it crosses irregular patches of the ionosphere. It can make a GPS receiver lose satellites and break UHF and L-band satellite links.</dd>
+          <dt>Equatorial anomaly crests</dt><dd>Two bands of dense ionosphere about 15° of magnetic latitude either side of the magnetic equator, where scintillation is strongest.</dd>
+          <dt>UHF and L-band</dt><dd>Radio bands used by satellite links: UHF about 240 to 400 MHz, L-band 1 to 2 GHz (GPS is in L-band).</dd>
+          <dt>S4</dt><dd>A measure of how strongly a signal’s amplitude flickers, from 0 (steady) to about 1.</dd>
+          <dt>Polar absorption</dt><dd>Loss of HF radio over the polar regions while solar protons reach the upper atmosphere there.</dd>
+          <dt>Climatology</dt><dd>What usually happens at a place in a season, from past records. It is not a forecast for a given night.</dd>
+        </dl>
+      </details>
+    </section>
+    <div id="swx-body" hidden>
+    <section class="swx-card" aria-label="NOAA's forecast">
+      <div id="swx-noaa"></div>
+      <p class="small">Source: NOAA Space Weather Prediction Center, 3-Day Forecast, as published. The percentages are for the whole UTC day and the whole Earth.</p>
+    </section>
+    <section class="swx-legend" aria-label="How to read the lines">
+      <span class="chips-hint">Each line by point: the ICD 203 term, then the percentage. Hover or focus a line for NOAA’s figure behind it.</span>
+      <span class="chip chip-conf" title="Set by rule: one forecast centre (NOAA SWPC) supplies every figure, and Vis's reading of it by latitude has no scored record yet. The forecast check below has started; confidence goes no higher until its sample can be read.">Confidence: low (one forecast centre; set by rule, not from the scores)</span>
+    </section>
+    <div class="table-wrap" tabindex="0">
+      <table id="swx-table" class="vis-table" data-tic-fold aria-label="Three-day space weather outlook by forecast point">
+        <thead id="swx-thead"></thead>
+        <tbody id="swx-tbody"></tbody>
+      </table>
+    </div>
+    <p class="small" id="swx-credit"></p>
+    </div>
+    <section class="method-grid" aria-label="Space weather rules and forecast check">
+      <div class="card">
+        <h2>The rules</h2>
+        <p class="small">A line appears at a point only where one of these rules reaches it. Where none does, the point’s last column says what is not claimed there and why.</p>
+        <ul class="thresh-list" id="swx-rules"></ul>
+      </div>
+      <div class="card">
+        <h2>Forecast check</h2>
+        <p class="small">Yesterday’s forecast against what was measured, kept as a record (<a href="https://github.com/metacog-osint/vis/tree/main/history/swx" rel="noopener">history/swx</a>).</p>
+        <div id="swx-check"></div>
+      </div>
+    </section>
+    </div>
+
     <div id="sec-method" data-tab-label="How to read it">
     <section class="method-grid" aria-label="Operational thresholds and method">
       <div class="card">
@@ -182,6 +239,7 @@ INDEX_HTML = """<!doctype html>
           <li><b>Point detail forecast:</b> <a href="https://open-meteo.com/en/docs" rel="noopener">Open-Meteo Forecast API</a> (best-match national and global models), CC BY 4.0, free for non-commercial use.</li>
           <li><b>Climatology:</b> ERA5 reanalysis through <a href="https://open-meteo.com/en/docs/historical-weather-api" rel="noopener">Open-Meteo’s Historical Weather API</a>, CC BY 4.0; contains modified Copernicus Climate Change Service information <!--VIS-C3S-YEAR-->; neither the European Commission nor ECMWF is responsible for any use that may be made of the Copernicus information or data it contains. Normals 1991–2020; records 1991–2025, for the 25 km grid cell, not the station.</li>
           <li><b>Elevation:</b> Copernicus DEM GLO-90 through Open-Meteo’s Elevation API.</li>
+          <li><b>Space weather:</b> <a href="https://noisefloor.theintelligence.company/" rel="noopener">Noisefloor</a>’s published record (<a href="https://noisefloor.theintelligence.company/data/swx/current.json" rel="noopener">contract nf-swx/1</a>), which carries the NOAA Space Weather Prediction Center’s forecast and measurements (US Government work, public domain) and derived values of the European Space Agency’s modelled scintillation nowcast (Data provided by the European Space Agency (ESA) as part of its Space Safety Programme (S2P). © ESA). <b>Magnetic latitude:</b> computed by Vis from the International Geomagnetic Reference Field, 14th generation (IAGA; coefficients from NOAA NCEI).</li>
           <li><b>Zones:</b> Watchfloor’s conflict zones. <b>Reference points:</b> chosen by Vis (<a href="https://github.com/metacog-osint/vis/blob/main/config/points.json" rel="noopener">list</a>).</li>
           <li><b>Fonts:</b> IBM Plex, SIL Open Font License.</li>
         </ul>
@@ -212,6 +270,7 @@ INDEX_HTML = """<!doctype html>
       <a href="data/forecast.json">Forecast data (JSON)</a>
       <a href="data/locations.json">Locations (JSON)</a>
       <a href="data/verification.json">Scores (JSON)</a>
+      <a href="data/swx.json">Space weather outlook (JSON)</a>
       <a href="https://github.com/metacog-osint/vis/tree/main/history" rel="noopener">Observations and scored forecasts</a>
       <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a></nav>
     <p class="subscribe">Subscribe: <a href="feeds/feed.xml">every new forecast and level change</a> (Atom;
@@ -225,6 +284,7 @@ INDEX_HTML = """<!doctype html>
   <script src="tic-nav.js" data-current="vis" defer data-health="on"></script>
   <script type="module" src="vis.js"></script>
   <script type="module" src="wxmap.js"></script>
+  <script type="module" src="swx.js"></script>
 </body>
 </html>
 """
