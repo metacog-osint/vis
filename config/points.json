@@ -28,6 +28,10 @@
       "lon": 20.593,
       "alternates": [
         {"station": "Vilnius", "icao": "EYVI", "tz": "Europe/Vilnius", "lat": 54.634, "lon": 25.286, "country": "LT"}
+      ],
+      "swx_points": [
+        {"station": "Kirkenes Høybuktmoen", "icao": "ENKR", "tz": "Europe/Oslo", "lat": 69.726, "lon": 29.891, "country": "NO",
+         "role": "The zone's northern edge, on the Norway-Russia border. Space weather only: no weather forecast row."}
       ]
     },
     {

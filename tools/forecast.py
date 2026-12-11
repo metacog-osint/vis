@@ -255,7 +255,9 @@ def expand_points(zones):
     alternates are forecast too). A reference row keeps the zone's id; an alternate's id is <zone id>-<ICAO>."""
     rows = []
     for z in zones:
-        rows.append({**{k: v for k, v in z.items() if k != "alternates"}, "zone_id": z["id"], "role": "reference"})
+        # swx_points are space-weather-only points (tools/swx.py): no weather forecast row.
+        rows.append({**{k: v for k, v in z.items() if k not in ("alternates", "swx_points")}, "zone_id": z["id"],
+                     "role": "reference"})
         for a in z.get("alternates", []):
             rows.append({
                 "id": f"{z['id']}-{a['icao']}", "zone_id": z["id"], "role": "alternate", "name": z["name"],

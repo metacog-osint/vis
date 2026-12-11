@@ -153,3 +153,48 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   trial and shown at most Yellow, like the ceiling trial; its probabilities are still stored and scored. Why it
   misses and what could fix it: `research/visibility-fog.md`. Rows whose station has not reported since the
   given month say "Not scored" (`no_metar_since` in `config/points.json`, checked 6 Dec 2026).
+
+## Space weather outlook (`tools/swx.py`, method `vis-swx/1`, 11 Dec 2026)
+
+What NOAA's 3-day space weather forecast means at each forecast point for HF radio, GPS, satellite links and night
+light. Vis reads one file, Noisefloor's published space weather record (contract `nf-swx/1`,
+`https://noisefloor.theintelligence.company/data/swx/current.json`), and never the sources behind it. NOAA's figures
+are shown as NOAA's. The lines by point are Vis's reading of them by the rules below: not an official forecast and
+not for flight planning. Every rule, its sources (with how each was read) and what was not verified is in `RULES` in
+`tools/swx.py`, written into `site/data/swx.json` and listed on the page.
+
+- **Magnetic latitude** (`tools/geomag.py`, `config/geomag.json`): quasi-dipole latitude from the International
+  Geomagnetic Reference Field, 14th generation, at each point. Aurora and the low-latitude ionosphere are ordered by
+  it, not by geographic latitude or by the centred-dipole latitude (the two magnetic latitudes differ by up to 15° at
+  Vis's points). Kirkenes is a space-weather-only point at the northern edge of the Russia-NATO zone.
+- **Radio blackout in daylight** (every point): NOAA's chance p of an R1 to R2 flare is for the whole UTC day and the
+  whole sunlit side. Vis's chance of at least one while the sun is up at the point is 1 - (1 - p)^f, with f the share
+  of the UTC day in daylight there. This is the one probability Vis computes; the others are NOAA's, unchanged.
+- **Geomagnetic storm** (every point from G3; from G2 at 55° and above): NOAA's chance of that level or stronger, the
+  sum of its exclusive storm classes from that level upward. NOAA's training material places the main area of impact
+  poleward of 55° (G2) and 50° (G3); the line says when a point is equatorward of that.
+- **Aurora** (44° and above, in dark hours, sun under -12°): NOAA's table of the aurora's average equatorward
+  boundary at local midnight (66.5° at Kp 0 to 48.1° at Kp 9), less 4°, the smaller of the two distances at which
+  NOAA says it is still visible. The lowest Kp that reaches the point is the level needed; from Kp 5 the line carries
+  NOAA's chance of that storm level, and for G4 and G5, where NOAA gives one figure for G3 to G5, that figure as a
+  ceiling. The latitudes on NOAA's storm scale (down to 40° at G5) are the furthest sightings and make no line.
+- **Polar absorption** (64° and above): NOAA's chance of an S1 or stronger proton event, with the share of the day
+  the point spends more than 10° into daylight and darkness (NOAA's model gives about six times less absorption in
+  darkness).
+- **After-sunset scintillation** (within 20° of the magnetic equator): climatology, labelled as that, with no
+  probability. For the point's longitude sector and the month: the share of DMSP satellite evening passes, 1989 to
+  2004, that met a plasma bubble (Gentile, Burke and Rich 2006), a season class against the sector's own highest month
+  (in season at two thirds of it or more, out of season at one fifth or less; the cut-offs are Vis's own), and the
+  usual hours, about 19:00 to 00:30 local solar time. ESA's modelled S4 nowcast for the sector is quoted beside it
+  with its label and credit.
+- **Without NOAA's storm chances:** while Noisefloor's file does not carry NOAA's four geomagnetic activity
+  probabilities, the storm and aurora lines quote NOAA's forecast Kp and give no probability, and the page says so.
+- **Stale or missing data:** NOAA's forecast is used by its own issue time, for up to 26 hours (two issues). Past
+  that the page says there is no outlook, never a quiet one. Current readings are shown only while Noisefloor's file
+  is within its own limit.
+- **Confidence** is low on every line, by rule: one forecast centre, and no scored record yet. It is stated apart
+  from the likelihood term.
+- **Forecast check** (`history/swx/`): each NOAA issue Vis reads is stored once (`forecasts.jsonl`). When Noisefloor
+  marks a UTC day complete, the newest forecast read before that day began is compared with the measured day
+  (`checks.jsonl`): peak Kp, each NOAA chance against whether it happened, and Vis's daylight line against whether an
+  M-class flare peaked while the sun was up at the point. Counts only until 30 days are held; Brier scores after.

@@ -33,9 +33,9 @@ from test_vis import _fake_open_meteo_and_awc, _synthetic_model  # noqa: E402
 GENERATED = "2026-11-01T00:00:00Z"
 DAYS = 3
 COLOURS = ("green", "yellow", "amber", "red")
-# Written into site/data by build steps after tools/build_site.py (tools/wxmap.py); the page hides the map's layers
-# while the file is missing.
-WRITTEN_LATER = {"data/wxmap.json"}
+# Written into site/data by build steps after tools/build_site.py (tools/wxmap.py, tools/swx.py); the page hides the
+# map's layers, or says there is no space weather outlook, while the file is missing.
+WRITTEN_LATER = {"data/wxmap.json", "data/swx.json"}
 
 
 def strict_json(text):

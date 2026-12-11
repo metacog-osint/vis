@@ -11,6 +11,9 @@ reference airfield or port, and tonight's light. Planned at https://vis.theintel
 - Location detail (pop-up per point): hourly charts, METAR and TAF, normals, records and climate class, sunrise and
   sunset; built by `tools/locations.py` and `tools/climate.py`, kept per build and loadable into SQLite with
   `tools/history.py`. Contract: `docs/location-data.md`.
+- Space weather outlook: what NOAA's 3-day forecast means at each point for HF radio, GPS, satellite links and
+  night light, by written rules and each point's magnetic latitude (`tools/swx.py`, `tools/geomag.py`), read from
+  Noisefloor's published record; with a daily forecast check kept in `history/swx/`.
 - Method: `doctrine/method.md`. Run: `python tools/forecast.py`, then `python tools/build_site.py`.
 
 - Weather map: live geostationary imagery (infrared, water vapour, air mass, GeoColor, dust, fog), IMERG
@@ -26,6 +29,9 @@ Map imagery through NASA GIBS: NOAA GOES (public domain), JMA Himawari (JMA Publ
 NASA GPM IMERG, VIIRS aerosol and the VIIRS day/night band (NASA data, CC0). EUMETSAT EUMETView (CC BY 4.0). NOAA MRMS, GFS, SPC and HMS
 (public domain). Environment and Climate Change Canada (Data Server End-use Licence). Outlines: Natural Earth (public
 domain).
+Space weather through Noisefloor's published record: NOAA Space Weather Prediction Center (public domain); modelled
+scintillation nowcast: data provided by the European Space Agency (ESA) as part of its Space Safety Programme (S2P),
+(c) ESA. Magnetic field model: IGRF-14 (IAGA), coefficients from NOAA NCEI.
 Code: GNU AGPL-3.0 (`LICENSE`). Shared and third-party files keep their own licences, listed in `NOTICE`.
 
 ## AI assistance

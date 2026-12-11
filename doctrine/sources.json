@@ -187,6 +187,28 @@
    "grade": "B1",
    "independence_group": "noaa",
    "descriptor": "Analysts' daily smoke analysis over North America (light, medium, heavy), drawn on the weather map. Not scored."
+  },
+  {
+   "id": "noisefloor-swx",
+   "name": "Noisefloor space weather record (contract nf-swx/1)",
+   "publisher": "Noisefloor, The Intelligence Company; carrying NOAA Space Weather Prediction Center and European Space Agency data",
+   "url": "https://noisefloor.theintelligence.company/data/swx/current.json",
+   "licence": "As the file states for each source. NOAA SWPC: \"US Government work, public domain\". ESA Space Weather Service: \"ESA S2P Space Weather Data Terms: derived products allowed with credit; raw grids not passed on\", credit \"Data provided by the European Space Agency (ESA) as part of its Space Safety Programme (S2P). (c) ESA\". Read 11 Dec 2026.",
+   "use": "ingest",
+   "grade": "A2",
+   "independence_group": "noaa-swpc",
+   "descriptor": "The one file the space weather outlook reads (tools/swx.py): NOAA's 3-day forecast (Kp by 3-hour window, chances of R1 to R2, R3 or stronger and S1 or stronger), NOAA's current scale levels, and derived values of ESA's modelled S4 nowcast by sector. Vis never reads the sources behind it. Its day records (days/<day>.json) are what the forecast check compares against."
+  },
+  {
+   "id": "igrf-14",
+   "name": "International Geomagnetic Reference Field, 14th generation (coefficients for 2025.0 and secular variation to 2030)",
+   "publisher": "International Association of Geomagnetism and Aeronomy (IAGA), Division V, Working Group V-MOD; coefficient table served by NOAA NCEI",
+   "url": "https://www.ncei.noaa.gov/products/international-geomagnetic-reference-field",
+   "licence": "NOAA NCEI's page: \"The information and software may be used freely by the public.\" Read 11 Dec 2026. Cite: Beggan, C.D., Kloss, C., Amblard, P. et al., International Geomagnetic Reference Field: the fourteenth generation, Earth Planets Space 78, 127 (2026), https://doi.org/10.1186/s40623-025-02360-0",
+   "use": "ingest",
+   "grade": "A1",
+   "independence_group": "igrf",
+   "descriptor": "Main-field model from which tools/geomag.py computes each point's magnetic (quasi-dipole) latitude, stored in config/geomag.json. A copy of the 2025.0 column and its secular variation is in config/igrf14.json."
   }
  ]
 }

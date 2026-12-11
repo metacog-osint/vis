@@ -82,6 +82,7 @@ jobs:
           python tests/test_store_writes.py
           python tests/test_site_output.py
           python tests/test_upstream_parsers.py
+          python tests/test_swx.py
       - name: Kit copy is intact
         run: python doctrine/kit/tic.py kitcheck
       # The forecast step also reads the GEFS cloud ceiling from NOAA's files on AWS Open Data (tools/gefs.py, about
@@ -167,6 +168,18 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         run: python tools/wxobs.py || echo "::warning::hail and smoke failed; the map hides those layers"
+      # Space weather outlook (tools/swx.py): reads one file, Noisefloor's published record (contract nf-swx/1), and
+      # never the sources behind it. Writes site/data/swx.json and appends to history/swx (each NOAA issue once, and a
+      # check line when a forecast day is complete at Noisefloor). history/swx is taken from the newest main first, so
+      # this run's lines follow the last run's. A failure leaves the page saying there is no outlook; the weather
+      # forecast and the deploy go on.
+      - name: Space weather outlook (Noisefloor's published file)
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          git fetch -q --depth=1 origin main && git checkout -q FETCH_HEAD -- history/swx 2>/dev/null \
+            || echo "No history/swx on main yet"
+          python tools/swx.py || echo "::warning::space weather outlook failed; the page shows none this build"
       - name: Lint the feed
         run: python doctrine/kit/tic.py lint site/data/feed.geojson
       - uses: actions/setup-node@v7
@@ -212,6 +225,8 @@ jobs:
             # The kit's history log and state, and the verification stores (other programs read pairs.jsonl and
             # observed.jsonl on main). The METAR store lives in the private archive only.
             git add history/log history/state.json history/verify
+            # The space weather forecast record (tools/swx.py): small, append-only, and absent until its first run.
+            if [ -d history/swx ]; then git add history/swx; fi
             git diff --cached --quiet -- history && { echo "history: nothing new"; exit 0; }
             git commit -q -m "$stamp" && git push -q origin HEAD:main && exit 0
             echo "::warning::history push attempt $i failed"
