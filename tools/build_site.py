@@ -11,6 +11,8 @@ import argparse
 import json
 import sys
 import tempfile
+import time
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1028,6 +1030,9 @@ def verification_html(doc: dict | None) -> str:
     if not doc or not doc.get("scores"):
         return head + '<p class="small">No forecast has been scored yet.</p></div></section>'
     r = doc.get("rules", {})
+    if doc.get("carried_over"):
+        head += (f'<p class="small"><b>This build could not score.</b> The scores below are the ones published at '
+                 f'{escape(str(doc.get("generated_at", "an earlier time"))[:16].replace("T", " "))} UTC.</p>')
     out = [head, f'<p class="small">Each forecast since 19 Nov 2026 (nothing earlier was stored) is checked against the '
            f'station’s METAR reports once its UTC day has ended: {escape(str(doc.get("first_day")))} to '
            f'{escape(str(doc.get("last_day")))}, {doc.get("resolved", 0):,} forecasts resolved and '
@@ -1115,6 +1120,26 @@ def feed_files(fc: dict, forecast_doc: dict) -> dict[str, str]:
                 for p in sorted(out.rglob("*")) if p.is_file()}
 
 
+def last_published(url: str, tries: int = 3, wait: float = 10) -> dict | None:
+    """The scores file the live site serves now, marked carried_over, for a build that could not score: a deploy
+    replaces the whole site, so leaving the file out would remove it. None when it cannot be read or holds no
+    scores."""
+    for n in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "vis-build", "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                doc = json.loads(resp.read(5_000_000))
+            if isinstance(doc, dict) and doc.get("scores"):
+                return {**doc, "carried_over": True}
+            break
+        except (OSError, ValueError) as exc:
+            print(f"could not read {url}: {type(exc).__name__}: {exc}")
+            if n + 1 < tries:
+                time.sleep(wait)
+    print("::warning::no scores from this build and none from the live site; this deploy has no verification.json")
+    return None
+
+
 def build(forecast_doc: dict, out_dir: Path | None = None, verification: dict | None = None,
           locations_doc: dict | None = None, wxmap_doc: dict | None = None) -> dict[str, str]:
     """wxmap_doc is the site's data/wxmap.json when it exists; without it the Sources list points to that file,
@@ -1150,12 +1175,16 @@ def main(argv=None) -> int:
     ap.add_argument("--in", dest="inp", default=str(ROOT / "out" / "forecast.json"))
     ap.add_argument("--out", default=str(ROOT / "site"))
     ap.add_argument("--verification", default=str(ROOT / "out" / "verification.json"))
+    ap.add_argument("--keep-scores-from", metavar="URL",
+                    help="the live verification.json, published again when this build has no scores of its own")
     ap.add_argument("--locations", default=str(ROOT / "out" / "locations.json"),
                     help="tools/locations.py output; skipped when the file is missing")
     a = ap.parse_args(argv)
     doc = json.loads(Path(a.inp).read_text(encoding="utf-8"))
     vp = Path(a.verification)
     ver = json.loads(vp.read_text(encoding="utf-8")) if vp.exists() else None
+    if not (ver and ver.get("scores")) and a.keep_scores_from:
+        ver = last_published(a.keep_scores_from) or ver
     loc_path = Path(a.locations)
     loc = json.loads(loc_path.read_text(encoding="utf-8")) if loc_path.exists() else None
     out_dir = Path(a.out)
