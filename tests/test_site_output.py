@@ -248,5 +248,25 @@ class MissingModelDataTests(unittest.TestCase):
         self.assertTrue(any(d["id"].endswith(f":zone:{points[1]['id']}") for d in fc["dropped"]), fc["dropped"])
 
 
+class KeptScoresTests(unittest.TestCase):
+    """A build that cannot score publishes the last scores again, so a deploy never removes the file."""
+
+    def test_reads_the_published_scores_and_says_they_are_older(self):
+        with tempfile.TemporaryDirectory() as d:
+            live = Path(d) / "verification.json"
+            live.write_text(json.dumps({"generated_at": "2026-12-10T20:00:00Z", "scores": [
+                {"hazard": "wind", "level": "amber", "lead_days": "all", "n": 1, "events": 0}]}), encoding="utf-8")
+            doc = build_site.last_published(live.as_uri(), tries=1)
+        self.assertTrue(doc["carried_over"])
+        self.assertIn("published at 2026-12-10 20:00 UTC", build_site.verification_html(doc))
+
+    def test_nothing_is_kept_from_a_missing_or_broken_file(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            page = Path(d) / "404.html"
+            page.write_text("<!doctype html>", encoding="utf-8")
+            self.assertIsNone(build_site.last_published(page.as_uri(), tries=1))
+            self.assertIsNone(build_site.last_published((Path(d) / "none.json").as_uri(), tries=1))
+
+
 if __name__ == "__main__":
     unittest.main()

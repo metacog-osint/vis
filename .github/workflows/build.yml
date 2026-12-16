@@ -95,8 +95,8 @@ jobs:
       # was capped to what the page reads (history/verify is still committed below), and new forecasts are no longer
       # uploaded to public releases. The stores come
       # from the newest snapshot of the history lane, which must continue every file on main, and the forecasts from
-      # the data lane's snapshots of the last 14 days. A failure here skips verification (the page shows this build
-      # without the "Measured skill" card), keeps the stores out of the archive's history lane this run, and turns
+      # the data lane's snapshots of the last 14 days. A failure here skips verification (the page shows the last
+      # published scores), keeps the stores out of the archive's history lane this run, and turns
       # the run red at the private archive step, after the live site is updated.
       - name: Verification inputs from the private archive (stores and forecasts)
         id: stores
@@ -110,8 +110,8 @@ jobs:
           python tools/archive_inputs.py stores --history history
           python tools/archive_inputs.py forecasts --dest "$RUNNER_TEMP/forecasts" --days 14
       # Plan step W3 (ideas#246): store METARs append-only, resolve every archived forecast whose UTC day has ended,
-      # and score them; the page's "Measured skill" card reads out/verification.json. A failure here leaves the card
-      # out of this build and never blocks the deploy. The stores go to the archive's history lane below.
+      # and score them; the page's "Measured skill" card reads out/verification.json. A failure here keeps the last
+      # published scores and never blocks the deploy. The stores go to the archive's history lane below.
       - name: Verification (METARs, resolve, score)
         if: steps.stores.outcome == 'success'
         env:
@@ -136,7 +136,9 @@ jobs:
       - name: Location detail (Open-Meteo forecast, METAR store, AWC TAF)
         run: python tools/locations.py || echo "::warning::location detail failed; the pop-up keeps no data this build"
       - name: Feed and site
-        run: python tools/build_site.py
+        # A build with no scores of its own publishes the live site's verification.json again, so a deploy
+        # never removes it.
+        run: python tools/build_site.py --keep-scores-from https://vis.theintelligence.company/data/verification.json
       # Contract 2.1: the kit's history log gives each subject its last_change. The log is append-only and lives in
       # history/ on main; a failure here leaves the feed without last_change and never blocks the deploy.
       - name: History (history/, site/data/ended.geojson, last_change in the feed)
