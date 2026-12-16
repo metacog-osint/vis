@@ -264,7 +264,7 @@ INDEX_HTML = """<!doctype html>
   </dialog>
 
   <footer class="wrap site-foot">
-    <p>A project of <a href="https://theintelligence.company">The Intelligence Company</a>. Forecast generated <span id="vis-asof">…</span>. <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a> (GNU AGPL-3.0). Weather data: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (CC BY 4.0), from NOAA GEFS and ECMWF IFS. Map imagery: NASA GIBS, EUMETSAT, NOAA and ECCC. <a href="#about">About and limits</a> · <a href="#sources">Sources</a>.</p>
+    <p>A project of <a href="https://theintelligence.company">The Intelligence Company</a>. Forecast generated <span id="vis-asof">…</span>. <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a> (GNU AGPL-3.0). Weather data: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (CC BY 4.0), from NOAA GEFS and ECMWF IFS. Map imagery: NASA GIBS, EUMETSAT, NOAA and ECCC. <a href="#about">About and limits</a> · <a href="#sources">Sources</a>. <a href="https://theintelligence.company/tradecraft/">Tradecraft</a>.</p>
     <nav class="tic-data" aria-label="Data and downloads"><span class="tic-data-k">Data and downloads</span>
       <a href="data/feed.geojson">Feed (GeoJSON)</a>
       <a href="data/forecast.json">Forecast data (JSON)</a>
@@ -884,7 +884,7 @@ NOT_FOUND_HTML = """<!doctype html>
   </section>
 </main>
 <footer class="wrap site-foot">
-  <p>Vis, The Intelligence Company. Public information only, non-commercial.</p>
+  <p>Vis, The Intelligence Company. Public information only, non-commercial. <a href="https://theintelligence.company/tradecraft/">Tradecraft</a>.</p>
 </footer>
 </body>
 </html>
