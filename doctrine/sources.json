@@ -156,6 +156,17 @@
    "descriptor": "Weather map tiles shown in the viewer's browser: Canada's radar rain and snow rates every 6 minutes and lightning flash density every 10 minutes. Not ingested or scored."
   },
   {
+   "id": "nowcoast-lightning",
+   "name": "NOAA nowCOAST WMS: lightning strike density (NWS Ocean Prediction Center)",
+   "publisher": "NOAA",
+   "url": "https://nowcoast.noaa.gov/geoserver/lightning_detection/wms",
+   "licence": "Service states AccessConstraints NONE and Fees NONE; the layer is a NOAA-derived product 'appropriate for public distribution' (GetCapabilities, read 21 Dec 2026)",
+   "use": "visual",
+   "grade": "A2",
+   "independence_group": "vaisala-nldn-gld360",
+   "descriptor": "Strike density from ground networks (NLDN, GLD360), 15-minute periods on an 8 km grid, 25S-80N and 110E westward to 0W. Not individual strikes. Weather map tiles shown in the viewer's browser. Not ingested or scored."
+  },
+  {
    "id": "noaa-gfs-nomads",
    "name": "NOAA GFS 1-degree GRIB2 through the NOMADS grib filter",
    "publisher": "NOAA NCEP",

@@ -16,6 +16,9 @@ The map draws imagery straight from open tile services, so nothing is stored or 
 - NOAA NCEP opengeo (WMS): MRMS radar mosaics for the US and its territories. US government work, public domain.
 - ECCC GeoMet (WMS): Canada's radar composite and lightning density. Data Server End-use Licence (free use,
   credited "Data Source: Environment and Climate Change Canada").
+- NOAA nowCOAST (WMS): lightning strike density from ground networks (NLDN, GLD360), 15-minute periods on an 8 km
+  grid, 25 S to 80 N and from 110 E westward to 0 W. A NOAA-derived product the service states as free of access
+  constraints and fees (GetCapabilities read 21 Dec 2026). Drawn as density, not as strikes, and never scored.
 
 Each product lists candidate layer names per satellite sector. This script reads each service's capabilities,
 keeps the first candidate that exists, and records its tile address, time step and latest time. The page works
@@ -64,7 +67,13 @@ NCEP_CAPS = "https://opengeo.ncep.noaa.gov/geoserver/{ws}/ows?service=WMS&versio
 GEOMET_WMS = "https://geo.weather.gc.ca/geomet"
 GEOMET_LAYERS = ("RADAR_1KM_RRAI", "RADAR_1KM_RSNO", "Lightning_2.5km_Density")
 GEOMET_CAPS = GEOMET_WMS + "?service=WMS&version=1.3.0&request=GetCapabilities&layer={layer}"
-WMS_BASE = {"eumetview": EUMETVIEW_WMS, "ncep": NCEP_WMS, "geomet": GEOMET_WMS}
+# NOAA nowCOAST (AccessConstraints NONE, Fees NONE): lightning strike density, one layer, read alone.
+NOWCOAST_WMS = "https://nowcoast.noaa.gov/geoserver/lightning_detection/wms"
+NOWCOAST_LAYERS = ("ldn_lightning_strike_density",)
+NOWCOAST_CAPS = NOWCOAST_WMS + "?service=WMS&version=1.3.0&request=GetCapabilities"
+NOWCOAST_LEGEND = (NOWCOAST_WMS + "?service=WMS&version=1.3.0&request=GetLegendGraphic&format=image%2Fpng"
+                   "&layer=ldn_lightning_strike_density")
+WMS_BASE = {"eumetview": EUMETVIEW_WMS, "ncep": NCEP_WMS, "geomet": GEOMET_WMS, "nowcoast": NOWCOAST_WMS}
 
 NS = {"w": "http://www.opengis.net/wmts/1.0", "ows": "http://www.opengis.net/ows/1.1",
       "wms": "http://www.opengis.net/wms"}
@@ -86,6 +95,10 @@ SECTORS = {
     "hawaii": {"name": "Hawaii (NOAA MRMS)", "west": -162, "east": -153, "south": 17, "north": 24},
     "carib": {"name": "Puerto Rico (NOAA MRMS)", "west": -69, "east": -63, "south": 15, "north": 21},
     "guam": {"name": "Guam (NOAA MRMS)", "west": 142, "east": 147, "south": 11, "north": 16},
+    # nowCOAST's lightning strike density covers 25 S to 80 N, and 110 E westward to 0 W (two boxes across 180).
+    "nowcoast_west": {"name": "Americas and the eastern Pacific (NOAA nowCOAST)", "west": -180, "east": 0,
+                      "south": -25, "north": 80},
+    "nowcoast_east": {"name": "Western Pacific (NOAA nowCOAST)", "west": 110, "east": 180, "south": -25, "north": 80},
 }
 
 # Candidates are tried in order: an exact name, or a pattern (re.fullmatch) when a service's naming is uncertain.
@@ -184,10 +197,12 @@ PRODUCTS = [
          "iodc": ("eumetview", ["msg_iodc:h63"]),
      }},
     {"id": "lightning", "name": "Lightning", "group": "overlay",
-     "note": "Lightning from Meteosat's Lightning Imager (Europe, Africa, the Middle East and the Atlantic) and Canada's lightning network (Canada and the northern US). No free live lightning layer covers the rest of the Americas, Asia or the Pacific.",
+     "note": "Lightning from Meteosat's Lightning Imager (Europe, Africa, the Middle East and the Atlantic), Canada's lightning network (Canada and the northern US) and NOAA nowCOAST's strike density from ground networks (the Americas and the Pacific from 110 E westward to 0 W, 25 S to 80 N). nowCOAST's layer shows how dense strikes were in 15-minute periods on an 8 km grid, not individual strikes. Not scored; no free live lightning layer covers South Asia, East Asia or the Indian Ocean beyond Meteosat's view.",
      "sectors": {
          "goes_west": ("gibs", [r"GOES-West_GLM_\w*(Flash|Event|Group)\w*"]),
          "goes_east": ("gibs", [r"GOES-East_GLM_\w*(Flash|Event|Group)\w*"]),
+         "nowcoast_west": ("nowcoast", ["ldn_lightning_strike_density"]),
+         "nowcoast_east": ("nowcoast", ["ldn_lightning_strike_density"]),
          "canada": ("geomet", ["Lightning_2.5km_Density"]),
          "meteosat": ("eumetview", ["mtg_fd:li_afa", r"mtg_fd:li_\w*"]),
      }},
@@ -389,10 +404,10 @@ def pick(available: dict[str, dict], candidates: list[str]) -> tuple[str, dict] 
 
 def build_manifest(gibs: dict[str, dict] | None, eumetview: dict[str, dict] | None,
                    now: datetime | None = None, ncep: dict[str, dict] | None = None,
-                   geomet: dict[str, dict] | None = None) -> dict:
+                   geomet: dict[str, dict] | None = None, nowcoast: dict[str, dict] | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     year = now.year
-    services = {"gibs": gibs, "eumetview": eumetview, "ncep": ncep, "geomet": geomet}
+    services = {"gibs": gibs, "eumetview": eumetview, "ncep": ncep, "geomet": geomet, "nowcoast": nowcoast}
     products, dropped = [], []
     for p in PRODUCTS:
         layers = []
@@ -423,6 +438,8 @@ def build_manifest(gibs: dict[str, dict] | None, eumetview: dict[str, dict] | No
                 entry.update(url=info["url"], max_zoom=info["max_zoom"] if info["max_zoom"] is not None else 6)
             else:
                 entry.update(wms=WMS_BASE[svc], layer=info["layer"])
+                if svc == "nowcoast":
+                    entry["legend"] = NOWCOAST_LEGEND
             layers.append(entry)
         if layers:
             products.append({k: p[k] for k in ("id", "name", "group", "note")} | {"frames": p.get("frames")}
@@ -439,6 +456,9 @@ def build_manifest(gibs: dict[str, dict] | None, eumetview: dict[str, dict] | No
     if any(l["source"] == "geomet" for p in products for l in p["layers"]):
         credits.append({"text": "Data Source: Environment and Climate Change Canada",
                         "url": "https://eccc-msc.github.io/open-data/licence/readme_en/"})
+    if any(l["source"] == "nowcoast" for p in products for l in p["layers"]):
+        credits.append({"text": "Lightning strike density: NOAA nowCOAST (NWS Ocean Prediction Center)",
+                        "url": "https://nowcoast.noaa.gov/"})
     return {"generated_at": iso(now), "ok": bool(products), "products": products, "dropped": dropped,
             "credits": credits, "gibs_suppliers": suppliers}
 
@@ -520,6 +540,14 @@ def read_geomet() -> dict | None:
     return found or None
 
 
+def read_nowcoast() -> dict | None:
+    found: dict[str, dict] = {}
+    for name in NOWCOAST_LAYERS:
+        got = _read(None, NOWCOAST_CAPS, f"NOAA nowCOAST {name}", lambda raw: wms_layers(raw, "nowcoast", qualify=False))
+        found.update({k: v for k, v in (got or {}).items() if k == name})
+    return found or None
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", default=str(ROOT / "site" / "data" / "wxmap.json"))
@@ -533,10 +561,11 @@ def main(argv=None) -> int:
     eumetview = read_eumetview(a.eumetview)
     ncep = None if a.offline else read_ncep()
     geomet = None if a.offline else read_geomet()
-    doc = build_manifest(gibs, eumetview, ncep=ncep, geomet=geomet)
+    nowcoast = None if a.offline else read_nowcoast()
+    doc = build_manifest(gibs, eumetview, ncep=ncep, geomet=geomet, nowcoast=nowcoast)
     if a.find:
         rx = re.compile(a.find, re.I)
-        for label, avail in (("gibs", gibs), ("eumetview", eumetview), ("ncep", ncep), ("geomet", geomet)):
+        for label, avail in (("gibs", gibs), ("eumetview", eumetview), ("ncep", ncep), ("geomet", geomet), ("nowcoast", nowcoast)):
             names = sorted(k for k in (avail or {}) if rx.search(k))
             print(f"  {label} names matching {a.find!r} ({len(names)}): " + ", ".join(names[:400]))
     out = Path(a.out)

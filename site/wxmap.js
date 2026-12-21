@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const isoZ = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
 const fmt = (ms) => (T ? T.format(isoZ(ms)) : isoZ(ms).replace("T", " ").slice(0, 16) + " UTC");
 const fmtTime = (ms) => (T ? T.format(isoZ(ms), { date: false }) : isoZ(ms).slice(11, 16) + " UTC");
-const SERVICE = { ncep: "NOAA MRMS", geomet: "ECCC", gibs: "NASA GIBS", eumetview: "EUMETSAT" };
+const SERVICE = { ncep: "NOAA MRMS", geomet: "ECCC", gibs: "NASA GIBS", eumetview: "EUMETSAT", nowcoast: "NOAA nowCOAST" };
 const services = (layers) => [...new Set(layers.map((l) => SERVICE[l.source] || l.source))].join(" or ");
 // "(NOAA MRMS keeps about 2 h)" for the services that keep only hours, from what each service listed at the build.
 const keeps = (layers) => {
@@ -528,7 +528,8 @@ function controls(wx) {
 
   const ov = $("wx-overlays");
   const items = [
-    ...wx.overlays.map((o) => ({ id: o.id, name: o.name, note: () => o.note, kind: "tiles" })),
+    ...wx.overlays.map((o) => ({ id: o.id, name: o.name, note: () => o.note, kind: "tiles",
+      legend: () => (o.layers.find((l) => l.legend) || {}).legend || "" })),
     ...DATA_LAYERS.map((d) => ({ id: d.id, name: d.name, note: () => wx.data[d.id]?.note() || "", kind: "data" })),
   ];
   ov.innerHTML = items.map((it) => `<label class="wx-check"${it.kind === "tiles" ? ` title="${esc(it.note())}"` : ""}><input type="checkbox" data-id="${esc(it.id)}" data-kind="${it.kind}"> ${esc(it.name)}</label>`).join("")
@@ -536,7 +537,8 @@ function controls(wx) {
   const notes = $("wx-overlay-notes");
   const showNotes = () => {
     const on = items.filter((it) => ov.querySelector(`input[data-id="${it.id}"]`)?.checked && it.note());
-    notes.innerHTML = on.map((it) => `<li><b>${esc(it.name)}:</b> ${esc(it.note())}</li>`).join("");
+    notes.innerHTML = on.map((it) => `<li><b>${esc(it.name)}:</b> ${esc(it.note())}${it.legend && it.legend()
+      ? `<br><img class="wx-legend" src="${esc(it.legend())}" alt="Colour key for NOAA nowCOAST lightning strike density (strikes per square kilometre per minute, times 1000)" loading="lazy">` : ""}</li>`).join("");
     notes.hidden = !on.length;
   };
   ov.addEventListener("change", async (e) => {

@@ -1042,6 +1042,31 @@ class WxMapTests(unittest.TestCase):
         self.assertEqual(build_site.checked_text(("wind", "vis")), "wind and visibility")
         self.assertNotIn("<!--VIS-", html)
 
+    def test_lightning_strike_density_from_nowcoast_is_credited_and_has_a_legend(self):
+        caps = b"""<?xml version="1.0" encoding="UTF-8"?>
+<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Capability><Layer><Title>nowCOAST</Title>
+<Layer><Name>ldn_lightning_strike_density</Name><Title>Lightning Strike Density Data</Title>
+<Dimension name="time" default="2026-11-22T02:45:00Z" units="ISO8601">2026-11-21T20:45:00.000Z,2026-11-21T21:00:00.000Z,2026-11-22T02:30:00.000Z,2026-11-22T02:45:00.000Z</Dimension>
+</Layer></Layer></Capability></WMS_Capabilities>""".replace(b"\n", b"")
+        nc = wxmap.wms_layers(caps, "nowcoast", qualify=False)
+        self.assertIn("ldn_lightning_strike_density", nc)
+        doc = wxmap.build_manifest(None, None, now=self.NOW, nowcoast=nc)
+        light = next(p for p in doc["products"] if p["id"] == "lightning")
+        by = {l["sector"]: l for l in light["layers"]}
+        self.assertEqual(sorted(by), ["nowcoast_east", "nowcoast_west"])
+        w = by["nowcoast_west"]
+        self.assertEqual((w["wms"], w["layer"], w["source"]), (wxmap.NOWCOAST_WMS, "ldn_lightning_strike_density", "nowcoast"))
+        self.assertEqual((w["west"], w["east"], w["south"], w["north"]), (-180, 0, -25, 80))
+        self.assertEqual((by["nowcoast_east"]["west"], by["nowcoast_east"]["east"]), (110, 180))
+        self.assertEqual(w["step_s"], 900)
+        self.assertIn("GetLegendGraphic", w["legend"])
+        self.assertIn("Lightning strike density: NOAA nowCOAST (NWS Ocean Prediction Center)",
+                      [c["text"] for c in doc["credits"]])
+        self.assertIn("not individual strikes", light["note"])
+        # No nowCOAST read: the layer is left out and named, and the rest of the product stands.
+        none = wxmap.build_manifest(None, None, now=self.NOW, nowcoast=None)
+        self.assertTrue(any(d["product"] == "lightning" and d["sector"] == "nowcoast_west" for d in none["dropped"]))
+
     def test_radar_from_noaa_and_eccc_takes_their_bounds_server_and_credit(self):
         ncep = wxmap.wms_layers(NCEP_CAPS, "conus")
         geomet = wxmap.wms_layers(GEOMET_CAPS, "geomet", qualify=False)
@@ -1070,7 +1095,7 @@ class WxMapTests(unittest.TestCase):
         self.assertIn('src="wxmap.js"', html)
         csp = next(l for l in files["_headers"].splitlines() if "Content-Security-Policy" in l)
         self.assertIn("img-src 'self' data: https://gibs.earthdata.nasa.gov https://view.eumetsat.int "
-                      "https://opengeo.ncep.noaa.gov https://geo.weather.gc.ca;", csp)
+                      "https://opengeo.ncep.noaa.gov https://geo.weather.gc.ca https://nowcoast.noaa.gov;", csp)
         self.assertIn('id="wx-overlays"', html)
         self.assertIn("script-src 'self';", csp)
         self.assertTrue((ROOT / "site" / "wxmap.js").exists())
