@@ -83,6 +83,7 @@ jobs:
           python tests/test_site_output.py
           python tests/test_upstream_parsers.py
           python tests/test_swx.py
+          python tests/test_nightlights.py
       - name: Kit copy is intact
         run: python doctrine/kit/tic.py kitcheck
       # The forecast step also reads the GEFS cloud ceiling from NOAA's files on AWS Open Data (tools/gefs.py, about

@@ -338,6 +338,25 @@ function sunCard(doc) {
     <dt>Low-light dark</dt><dd>${hm(n.dark_low_light_min)}</dd></dl></div>`;
 }
 
+function nightCard(doc) {
+  const n = doc.night_lights;
+  if (!n) {
+    return `<div class="loc-card"><h3>Night lights</h3>
+    <p class="small">Blackout watches no city within 60 km of this point, or its night-light record was not available at the last build.
+    <a href="https://blackout.theintelligence.company/" rel="noopener">Blackout</a> reads NASA's Black Marble over 23 cities.</p></div>`;
+  }
+  const pct = n.change == null ? null : Math.round(n.change * 100);
+  const chg = pct == null ? "–" : `${pct > 0 ? "+" : pct < 0 ? "−" : ""}${Math.abs(pct)}% against its median`;
+  const clear = n.clear_fraction == null ? "–" : `${Math.round(n.clear_fraction * 100)}% of the box clear`;
+  return `<div class="loc-card"><h3>Night lights <span class="small">(measured, from Blackout)</span></h3>
+    <dl class="loc-dl"><dt>City</dt><dd>${esc(n.city)}, ${esc(n.distance_km)} km away</dd>
+    <dt>Night</dt><dd>${esc(n.night || "–")} (${esc(n.product || "–")})</dd>
+    <dt>Radiance</dt><dd>${n.radiance == null ? "–" : `${num(n.radiance, 2)} nW/cm²/sr`}, ${esc(clear)}</dd>
+    <dt>Change</dt><dd>${n.baseline_median == null ? "–" : `${esc(chg)} (${num(n.baseline_median, 2)} over ${esc(n.baseline_nights)} nights)`}</dd>
+    <dt>State</dt><dd>${esc(n.state_text || n.state || "–")}</dd></dl>
+    <p class="small">Night radiance with moonlight removed, a box about 44 km across on the city, from NASA Black Marble. Blackout measures how much darker or brighter it was, not why. Near-real-time data are provided as is. <a href="${esc(n.page)}" rel="noopener">Blackout</a></p></div>`;
+}
+
 function siteCard(doc) {
   const s = doc.site || {};
   const m = s.monthly_normals || {};
@@ -480,8 +499,8 @@ function render(doc, body) {
   placeTz = window.__visPoints?.[doc.id]?.tz || doc.site?.timezone || null;
   const ticks = dayTicks(doc);
   body.innerHTML = `
-    ${doc.errors?.length ? `<p class="stale">${esc(doc.errors.filter((e) => !e.startsWith("climate")).length ? "Some of this location's data could not be fetched in the last build; the parts shown are what came back." : "Climatology for this point is still being built (a few points a day); normals and records follow.")}</p>` : ""}
-    <div class="loc-cards">${nowCard(doc, nowMs)}${todayCard(doc)}${sunCard(doc)}${siteCard(doc)}</div>
+    ${doc.errors?.length ? `<p class="stale">${esc(doc.errors.filter((e) => !e.startsWith("climate") && !e.startsWith("night")).length ? "Some of this location's data could not be fetched in the last build; the parts shown are what came back." : "Climatology for this point is still being built (a few points a day); normals and records follow.")}</p>` : ""}
+    <div class="loc-cards">${nowCard(doc, nowMs)}${todayCard(doc)}${sunCard(doc)}${nightCard(doc)}${siteCard(doc)}</div>
     <h3 class="loc-h">Ensemble outlook <span class="small">(the table's stoplight for this point)</span></h3>${outlook(doc)}
     <h3 class="loc-h">Model by model <span class="small">(the two ensembles behind the outlook, side by side)</span></h3>
     <div id="loc-models"></div>
