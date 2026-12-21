@@ -137,3 +137,35 @@ PM2.5 is at or over about 75 to 100 ug/m3 on two consecutive steps, raise the vi
 observed on such days, recalibrated from the store. CAMS is one model, so under method 1.1 it could not make a COP
 warning by itself, and it would stay behind the Yellow trial cap until it scores above zero at lead 1 on a larger
 sample, including points outside South Asia.
+
+## Haze term, re-scored on a larger sample (21 Dec 2026)
+
+Script and numbers: `research/visibility-fog/haze.py` (`fetch`, then `score`), `haze.json`, `cams_haze.json`.
+Full UTC days 20 Nov to 20 Dec 2026 (31 days, 19 points, 533 point-days below 3 km with 55 events). The haze term
+flags a point-day when CAMS PM2.5 is at or over a threshold on two consecutive 3-hourly steps and raises the current
+lead-1 GEFS probability to the event rate on flagged point-days of the other days (leave one day out). "Haze only"
+replaces the current field: flagged and unflagged days each get their held-out event rate. Each set is calibrated on
+its own points.
+
+Open-Meteo's air-quality API accepts `pm2_5_previous_day1` but returned no values for any point, so CAMS is still
+near lead 0 here, kinder than the lead 1 of the current field.
+
+| Below 3 km, Brier skill on held-out days | All 19 points (55 events) | Without Srinagar and Islamabad (19 events) |
+|---|---|---|
+| Current GEFS visibility, lead 1 | -0.116 | -0.259 |
+| Haze over current, PM2.5 >= 55 | +0.116 | -0.261 (22 flagged, 1 event) |
+| Haze over current, PM2.5 >= 75 | +0.107 | -0.265 (9 flagged, 1 event) |
+| Haze over current, PM2.5 >= 100 | +0.023 | -0.259 (none flagged) |
+| Haze only, PM2.5 >= 75 | +0.184 | -0.014 |
+
+Below 1 km (13 events) no threshold helps: haze over current stays at -0.49 pooled and -0.88 without the two points.
+
+**What it says.**
+- The pooled gain is again Srinagar and Islamabad. Away from them CAMS flagged 22 point-days at PM2.5 >= 55 and 21
+  were clear, so the term adds false alarms and no hits.
+- Islamabad still separates at a high threshold: PM2.5 >= 100 flagged 11 days, 10 of them events, but missed 6 of
+  its 16 events. Srinagar no longer does (>= 100: 3 events and 7 clear days flagged); the first sample had no clear
+  days there to test.
+- **Not built.** The term scores above zero only where two stations' winter haze carries it, CAMS is one model, and
+  its past days are near lead 0. A station-specific term for Islamabad would be calibrated on one season at one
+  point. Worth revisiting if Open-Meteo starts serving CAMS previous runs, or with a second winter of METARs.
