@@ -80,6 +80,12 @@ models: each ensemble model's spread, kept apart, or null when not built this ru
         series {<model id>: {<variable>: {time[] (UTC model steps from the build's hour), n[] (members with a
         value), p10[], p50[], p90[]}}}}. Precipitation is the total of the three hours ending at the step. Built by
         tools/forecast.py (out/models.json) from the same ensemble runs the hazard colours use.
+night_lights: Blackout's night-light reading for the nearest watched city within 60 km, or null: {city, city_id,
+        distance_km, state (darker, normal, too_dark, stale, no_baseline), state_text, night (newest counted clear
+        night), radiance (nW/cm2/sr, mean of the clear pixels in a box about 44 km across), clear_fraction,
+        baseline_median, baseline_nights, change (fraction against the median; negative is darker), age_days,
+        product, read_at, page}. A measurement from NASA Black Marble, read by Blackout (BO-IND-15); Vis does not
+        read Black Marble itself. Built by tools/nightlights.py from Blackout's data/snapshot.json.
 trends: past_7_days and next_7_days, each {days, from, to, tmean_c, normal_tmean_c, tmean_anomaly_c, prcp_mm,
         normal_prcp_mm, above_record_high[], below_record_low[], basis}. The past days are the models' own
         analysis, not observations.

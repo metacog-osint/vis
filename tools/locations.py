@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import climate  # noqa: E402
 import fetch  # noqa: E402
 import metar  # noqa: E402
+import nightlights  # noqa: E402
 
 SCHEMA = "vis-location/1"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
@@ -66,6 +67,7 @@ SOURCES = [
      "url": "https://aviationweather.gov/data/api/", "licence": "US Government work, public domain",
      "attribution": "NOAA/NWS Aviation Weather Center"},
     climate.SOURCE,
+    nightlights.SOURCE,
     {"id": "open-meteo-elevation", "name": "Open-Meteo Elevation API (Copernicus DEM GLO-90)",
      "url": "https://open-meteo.com/en/docs/elevation-api", "licence": "CC BY 4.0 (Open-Meteo); Copernicus DEM licence",
      "attribution": "Copernicus DEM, ESA; via Open-Meteo.com"},
@@ -191,7 +193,7 @@ def hourly_block(om):
     return out
 
 
-def build_point(z, om, metar_rep, taf, clim, now, errors, models=None):
+def build_point(z, om, metar_rep, taf, clim, now, errors, models=None, night=None):
     today_local = None
     if om and om.get("utc_offset_seconds") is not None:
         today_local = (now + timedelta(seconds=om["utc_offset_seconds"])).strftime("%Y-%m-%d")
@@ -241,6 +243,8 @@ def build_point(z, om, metar_rep, taf, clim, now, errors, models=None):
         "hourly": hourly_block(om),
         # Each ensemble model's spread, kept apart (tools/forecast.py build_models_doc; null when not built).
         "models": models,
+        # The nearest watched city's night-light reading from Blackout, or null (tools/nightlights.py).
+        "night_lights": night,
         "trends": trends(rows, today_local) if today_local else None,
         "units": UNITS,
         "errors": errors,
@@ -271,7 +275,8 @@ def sources_for(clim_doc, now):
     return out
 
 
-def build(forecast_doc, clim_doc=None, now=None, opener=None, wait=time.sleep, metar_dir=METAR_DIR, models_doc=None):
+def build(forecast_doc, clim_doc=None, now=None, opener=None, wait=time.sleep, metar_dir=METAR_DIR, models_doc=None,
+          night_snapshot=None):
     now = now or datetime.now(timezone.utc)
     points = forecast_doc.get("zones") or []
     shared_errors = []
@@ -290,6 +295,7 @@ def build(forecast_doc, clim_doc=None, now=None, opener=None, wait=time.sleep, m
         tafs = metar.fetch_tafs(icaos, now, opener=opener, wait=wait)
     except Exception as e:  # noqa: BLE001
         shared_errors.append(f"taf: {e.__class__.__name__}: {e}")
+    nights = nightlights.night_lights(points, night_snapshot)
     cpts = (clim_doc or {}).get("points") or {}
     out = []
     for z, om in zip(points, oms):
@@ -299,7 +305,7 @@ def build(forecast_doc, clim_doc=None, now=None, opener=None, wait=time.sleep, m
         if z["id"] not in cpts:
             errs.append("climate: not built yet for this point (tools/climate.py fills a few points a day)")
         out.append(build_point(z, om, metars.get(z.get("icao")), tafs.get(z.get("icao")), cpts.get(z["id"]), now, errs,
-                               models_view(models_doc, z["id"])))
+                               models_view(models_doc, z["id"]), nights.get(z["id"])))
     return {
         "schema": "vis-locations/1", "program": "vis", "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "forecast_generated_at": forecast_doc.get("generated_at"),
@@ -357,7 +363,12 @@ def main(argv=None):
         if models_doc.get("generated_at") != fc.get("generated_at"):
             print("locations: models.json is from another forecast run; left out", flush=True)
             models_doc = None
-    doc = build(fc, clim, metar_dir=a.metar, models_doc=models_doc)
+    night_snapshot = None
+    try:
+        night_snapshot = nightlights.fetch_snapshot()
+    except Exception as e:  # noqa: BLE001 - context only; the pop-up then says the night lights are not available
+        print(f"locations: Blackout night lights not read: {e.__class__.__name__}: {e}", flush=True)
+    doc = build(fc, clim, metar_dir=a.metar, models_doc=models_doc, night_snapshot=night_snapshot)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     tmp = a.out + ".tmp"          # written whole, then moved, so a failure never leaves half a file for the site step
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
