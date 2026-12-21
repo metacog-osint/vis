@@ -19,7 +19,7 @@ reference airfield or port, and tonight's light. Planned at https://vis.theintel
 - Weather map: live geostationary imagery (infrared, water vapour, air mass, GeoColor, dust, fog), IMERG
   precipitation, daily aerosol (smoke and haze), the VIIRS night band and gap-filled night lights (NASA Black
   Marble, daily), radar for the US and Canada, Meteosat rain rate, lightning and thunderstorm cells, drawn in the
-  browser from NASA GIBS, EUMETSAT EUMETView, NOAA MRMS and ECCC GeoMet tiles
+  browser from NASA GIBS, EUMETSAT EUMETView, NOAA MRMS, NOAA nowCOAST (lightning strike density) and ECCC GeoMet tiles
   (layers resolved each build by `tools/wxmap.py`); plus the GFS jet stream and snow depth (`tools/gfs.py`) and North
   American smoke and US hail reports (`tools/wxobs.py`). The map loads when it is opened, not with the page.
 

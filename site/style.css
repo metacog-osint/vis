@@ -306,6 +306,7 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
 .wx-notes { margin: 8px 0 0; padding-left: 18px; }
 .wx-notes li { margin: 2px 0; }
 .wx-notes[hidden] { display: none; }
+.wx-legend { display: block; max-width: 100%; height: auto; margin: 4px 0 2px; background: #fff; }
 .wx-canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
 .wx-canvas[hidden] { display: none; }
 @media (max-width: 640px) {
