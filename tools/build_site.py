@@ -1040,7 +1040,10 @@ def verification_html(doc: dict | None) -> str:
            f'{doc.get("unresolved", 0):,} unresolved (no reports from the station, too few reports, or a window '
            f'too short for the two-step rule). One forecast per model run is counted. Lower Brier is better; skill '
            f'is against the sample’s own observed frequency, so 0 means no better than always forecasting that '
-           f'rate. A row is marked too few to read unless it has {escape(str(r.get("readable_when", "")))}. '
+           f'rate. “Skill vs each station” asks more: it uses each station’s own observed frequency, so a forecast that only knows '
+           f'which stations often see the event (Vilnius is usually overcast, Havana is not) scores about 0 there, and only a forecast that '
+           f'also tells the days apart beats it. Those frequencies come from the same short sample that is scored, so '
+           f'over a few weeks this is a hard reference and the figure reads lower than the pooled one. A row is marked too few to read unless it has {escape(str(r.get("readable_when", "")))}. '
            f'Rain, snow, low cloud cover and icing are not scored: METARs do not measure them the way the forecast '
            f'states them. The low ceiling trial is scored against the METAR ceiling (lowest broken, overcast or '
             f'obscured layer); it reads RH at the four lowest model levels, so a cloud base between 200 and 305 m '
@@ -1053,7 +1056,7 @@ def verification_html(doc: dict | None) -> str:
             '<div class="table-wrap" tabindex="0" role="region" aria-label="Measured skill scores, scrolls sideways">'
             '<table class="skill"><thead><tr><th>Hazard</th><th>Threshold</th>'
            '<th>Lead (days)</th><th>Forecasts</th><th>Observed</th><th>Points (with events)</th><th>Brier</th>'
-           '<th>Skill</th><th>Read</th></tr></thead><tbody>']
+           '<th>Skill</th><th>Skill vs each station</th><th>Read</th></tr></thead><tbody>']
     for c in doc["scores"]:
         thr = _thr(c)
         lead = "all" if c["lead_days"] == "all" else str(c["lead_days"])
@@ -1063,6 +1066,7 @@ def verification_html(doc: dict | None) -> str:
                    f'({escape(c["level"])})</td><td>{escape(thr)}</td><td>{lead}</td><td>{c["n"]}</td>'
                    f'<td>{c["events"]}</td><td>{c.get("points", 0)} ({c.get("points_with_events", 0)})</td>'
                    f'<td>{_num(c.get("brier"))}</td><td>{_num(c.get("brier_skill_vs_sample_climatology"), "{:+.2f}")}</td>'
+                   f'<td>{_num(c.get("brier_skill_vs_station_base_rates"), "{:+.2f}")}</td>'
                    f'<td>{read}</td></tr>')
     out.append('</tbody></table></div>')
     rel = [c for c in doc["scores"] if c["lead_days"] == "all" and c.get("readable")]
