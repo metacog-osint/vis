@@ -139,7 +139,10 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   `history/verify/pairs.jsonl` (each forecast's amber and red probabilities for that point and day). Both are
   append-only.
 - **Scores** (`site/data/verification.json`, the page's "Measured skill" card): Brier score, skill against the
-  sample's own observed frequency, and reliability in the ICD 203 likelihood bands, by hazard, threshold and lead day,
+  sample's own observed frequency, skill against each station's own observed frequency
+  (`brier_skill_vs_station_base_rates`: the pooled figure rewards a forecast that only knows which stations often see the
+  event, this one does not; both rates come from the sample being scored, so over a few weeks it is a hard reference
+  and reads lower), and reliability in the ICD 203 likelihood bands, by hazard, threshold and lead day,
   with one forecast per model run. A row is marked too few to read unless it has at least 100 forecasts and 10
   observed events at 3 or more points. Each readable row (all lead days together) also has a reliability chart on
   the page: one dot per likelihood band, the mean probability Vis gave across and the observed frequency up,

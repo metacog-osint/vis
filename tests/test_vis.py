@@ -717,6 +717,20 @@ class VerifyTests(unittest.TestCase):
         self.assertIn("indicative", html)
         self.assertNotIn("<script", html)
 
+    def test_skill_against_each_stations_own_rate_can_differ_in_sign_from_the_pooled_skill(self):
+        # Station A sees the event on 8 of 10 days, B on 0 of 10. A forecast of 0.75 at A and 0.0 at B knows only that.
+        rows = []
+        for z, p, ev in (("A", 0.75, 8), ("B", 0.0, 0)):
+            for i in range(10):
+                rows.append({"forecast": f"f{z}{i}", "run": f"r{z}{i}", "generated_at": "2026-11-20T08:00:00Z",
+                             "zone": z, "day": f"d{i}", "lead_days": 1, "hazard": "vis", "level": "amber", "p": p,
+                             "outcome": 1 if i < ev else 0, "why": None, "threshold": 3000.0, "unit": "m"})
+        cell = [c for c in verify.score(rows)["scores"]
+                if c["hazard"] == "vis" and c["level"] == "amber" and c["lead_days"] == "all"][0]
+        self.assertGreater(cell["brier_skill_vs_sample_climatology"], 0.4)
+        self.assertLess(cell["brier_skill_vs_station_base_rates"], 0)
+        self.assertIn("Skill vs each station", build_site.verification_html(verify.score(rows)))
+
 
 GIBS_CAPS = b"""<?xml version="1.0" encoding="UTF-8"?>
 <Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" version="1.0.0">

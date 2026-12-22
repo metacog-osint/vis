@@ -325,6 +325,14 @@ def _cell(rows):
     base = ev / n if n else None
     clim = base * (1 - base) if n else None
     bss = (1 - brier / clim) if n and clim else None
+    # The same score against each station's own observed frequency instead of the pooled one. The rates come from the
+    # sample being scored, so this is a hard reference: it can only be matched by knowing which stations see the event.
+    zn, ze = {}, {}
+    for r in rows:
+        zn[r["zone"]] = zn.get(r["zone"], 0) + 1
+        ze[r["zone"]] = ze.get(r["zone"], 0) + r["outcome"]
+    zclim = sum((r["outcome"] - ze[r["zone"]] / zn[r["zone"]]) ** 2 for r in rows) / n if n else None
+    bss_z = (1 - brier / zclim) if n and zclim else None
     rel = []
     for lo, hi, term in BINS:
         b = [r for r in rows if lo <= r["p"] < hi]
@@ -337,6 +345,7 @@ def _cell(rows):
             "points_with_events": pts_ev, "brier": None if brier is None else round(brier, 4),
             "base_rate": None if base is None else round(base, 4),
             "brier_skill_vs_sample_climatology": None if bss is None else round(bss, 3),
+            "brier_skill_vs_station_base_rates": None if bss_z is None else round(bss_z, 3),
             "readable": readable,
             "note": None if readable else (f"too few to read (needs {READ_MIN_N} forecasts and {READ_MIN_EVENTS} "
                                            f"observed events at {READ_MIN_POINTS} or more points; has {n}, {ev} "
