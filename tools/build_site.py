@@ -193,7 +193,7 @@ INDEX_HTML = """<!doctype html>
       <div class="card">
         <h2>Hazard thresholds</h2>
         <p class="small">Each day column is a UTC day. Times show in your own time zone (the Time button changes it).</p>
-        <p class="small">Both models step every 3 hours (Open-Meteo serves the hours between interpolated), so a hazard must hold on two consecutive 3-hourly steps; a brief shower or gust does not colour the whole day. A run of steps counts for the UTC day its first step falls in, so 21Z with the next day’s 00Z counts for the first day.</p>
+        <p class="small">Both models step every 3 hours (Open-Meteo serves the hours between interpolated), so a hazard must hold on two consecutive 3-hourly steps; a brief shower or gust does not colour the whole day. Thunderstorms need one step, because a storm at a point seldom lasts three hours. A run of steps counts for the UTC day its first step falls in, so 21Z with the next day’s 00Z counts for the first day.</p>
         <ul id="vis-thresholds" class="thresh-list"></ul>
       </div>
       <div class="card">
@@ -220,7 +220,7 @@ INDEX_HTML = """<!doctype html>
         <ul class="thresh-list" id="vis-limits">
           <li>Not an official forecast, and not for flight planning or go/no-go decisions. Use your weather unit or the national meteorological service.</li>
           <li>Thresholds are indicative. Joint doctrine (JP 3-59) names the parameters that matter but publishes no numeric limits, and real limits depend on the platform.</li>
-          <li>Each point is read from a model grid of about 25 km, so local effects such as valley fog, sea breezes and single thunderstorms are not resolved. There is no thunderstorm hazard yet.</li>
+          <li>Each point is read from a model grid of about 25 km, so local effects such as valley fog, sea breezes and single thunderstorms are not resolved. The thunderstorm trial reads the conditions for storms (CAPE with rain), so it gives the chance of storm weather around the point, not of a storm over the runway. It is shown at most Yellow until its scores against METARs have been read.</li>
           <li>Visibility comes from GEFS alone, where it is a diagnosed field that often runs too low in fog and rain.</li>
           <li>Only <!--VIS-CHECKED--> can be checked against METARs, and only at stations that report; the sample since 19 Nov 2026 is small, and “Measured skill” says where it is too small to read.</li>
           <!--VIS-CEILING-LIMITS-->
@@ -686,7 +686,8 @@ function dayCell(d, hz) {
     const lim = hz[k] ? ` ${limit(hz[k])(level)}` : "";
     const term = likelihoodLabel(Math.max(0.01, Math.min(0.99, p || 0.01)));
     const sev = level === "red" && v.colour !== "red" ? ' <span class="small" title="This colour comes from the chance of the severe (red) threshold. Yellow starts at 5%, Amber at 20%, Red at 45%.">(severe threshold)</span>' : "";
-    return `<div class="driver-line"><b>${esc(hz[k]?.name || k)}${esc(lim)}</b>: ${esc(term)} · <span class="mono">${Math.round(p * 100)}%</span>${sev}</div>`;
+    const trial = v.capped_from && k === "tstorm" ? ` <span class="small" title="This hazard is on trial and shown at most ${esc(v.colour)}; without the cap this cell would be ${esc(v.capped_from)}.">(on trial: ${esc(v.capped_from)} without the cap)</span>` : "";
+    return `<div class="driver-line"><b>${esc(hz[k]?.name || k)}${esc(lim)}</b>: ${esc(term)} · <span class="mono">${Math.round(p * 100)}%</span>${sev}${trial}</div>`;
   });
   if (d.short) return '<td class="day-cell col-none"><div class="day-head">TOO SHORT</div><div class="driver-line">Too little of this UTC day was left at the build to judge a hazard</div></td>';
   if (d.colour === "none") return '<td class="day-cell col-none"><div class="day-head">NO DATA</div><div class="driver-line">No model sent values for this day</div></td>';
@@ -776,8 +777,9 @@ function rowHead(z) {
 
 function limit(h) {                               // "≥ 65 km/h", "≤ 3000 m", "≤ 0 C with ≥ 1 mm/h"
   const op = (dir) => (dir === "above" ? "≥ " : "≤ ");
+  const [u1, u2] = String(h.unit || "").split(" + ");   // a joint hazard's unit: "C + mm/h", "J/kg + mm/h"
   return (level) => (h.with
-    ? `${op(h.dir)}${+h[level]} C with ${op(h.with.dir)}${+h.with[level]} mm/h`
+    ? `${h.var === "cape" ? "CAPE " : ""}${op(h.dir)}${+h[level]} ${u1 || "C"} with ${op(h.with.dir)}${+h.with[level]} ${u2 || "mm/h"}`
     : `${op(h.dir)}${+h[level]} ${h.unit}`);
 }
 
@@ -905,10 +907,12 @@ HEADERS = """/*
 
 
 HAZ_NAMES = {"wind": "Strong wind (gusts)", "vis": "Poor visibility (trial)", "heat": "Extreme heat", "cold": "Extreme cold",
-             "ceiling": "Low ceiling (trial)"}
+             "ceiling": "Low ceiling (trial)", "tstorm": "Thunderstorms (trial)"}
 # How the "About and limits" list names each hazard tools/verify.py scores (verify.SCORED).
 CHECKED_NAMES = {"wind": "wind", "vis": "visibility", "heat": "heat", "cold": "cold",
-                 "ceiling": "the low ceiling trial"}
+                 "ceiling": "the low ceiling trial", "tstorm": "the thunderstorm trial"}
+# What a thunderstorm row resolves on (tools/verify.py TS_CRITERION, vis-verify/2), short enough for the table.
+TS_SHORT = {"amber": "TS, VCTS or RETS reported", "red": "+TS, TS with hail, or gust ≥ 65 km/h"}
 
 
 def checked_text(scored=None) -> str:
@@ -945,7 +949,7 @@ def ceiling_limits_html(forecast_doc: dict) -> str:
             f'nearest the station’s height, and a point more than {gefs.CELL_MAX_DIFF_M:g} m off is left out. '
             f'{escape(left_txt + " " if left_txt else "")}Low cloud cover is not scored: it is a model cloud fraction, and a METAR gives each '
             'layer’s amount in eighths of the sky and its base, not a fraction. Verdict’s independent re-score of '
-            'Vis covers wind, visibility, heat and cold, not the ceiling trial.</li>')
+            'Vis covers wind, visibility, heat and cold, not the ceiling or thunderstorm trials.</li>')
 
 
 def _num(v, fmt="{:.3f}"):
@@ -954,6 +958,8 @@ def _num(v, fmt="{:.3f}"):
 
 def _thr(c: dict) -> str:
     """A score row's threshold as text, such as "≤ 3000 m"; empty when the row has none."""
+    if c.get("hazard") == "tstorm":
+        return TS_SHORT.get(c.get("level"), "")
     if c.get("threshold") is None:
         return ""
     return f'{"≤" if c["hazard"] in ("vis", "cold", "ceiling") else "≥"} {c["threshold"]:g} {c.get("unit") or ""}'.strip()
@@ -1051,7 +1057,9 @@ def verification_html(doc: dict | None) -> str:
             + ''.join(f'{s["n"]:,} ceiling forecast{"" if s["n"] == 1 else "s"} {escape(s["why"])} '
                       f'{"is" if s["n"] == 1 else "are"} kept but not scored. '
                       for s in doc.get("set_aside", []) if s.get("hazard") == "ceiling" and s.get("n"))
-            + 'Thresholds are indicative; not for flight planning.</p>',
+            + 'The thunderstorm trial counts as observed when any report in the window has TS, VCTS or RETS; '
+            'cumulonimbus cloud alone does not count, and a missing report is never a no. '
+            'Thresholds are indicative; not for flight planning.</p>',
             # Wider than a phone: the box scrolls sideways, so it takes keyboard focus and a name (WCAG 2.1.1).
             '<div class="table-wrap" tabindex="0" role="region" aria-label="Measured skill scores, scrolls sideways">'
             '<table class="skill"><thead><tr><th>Hazard</th><th>Threshold</th>'
