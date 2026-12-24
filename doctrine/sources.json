@@ -148,7 +148,7 @@
    "id": "eccc-geomet",
    "name": "Environment and Climate Change Canada MSC GeoMet WMS: radar composite and lightning density",
    "publisher": "Environment and Climate Change Canada",
-   "url": "https://eccc-msc.github.io/open-data/licence/readme_en/",
+   "url": "https://eccc-msc.github.io/open-data/en/licence/",
    "licence": "ECCC Data Server End-use Licence: free use including commercial, credited 'Data Source: Environment and Climate Change Canada' (read 22 Nov 2026)",
    "use": "visual",
    "grade": "A1",
