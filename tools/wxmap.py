@@ -455,7 +455,7 @@ def build_manifest(gibs: dict[str, dict] | None, eumetview: dict[str, dict] | No
         credits.append({"text": "Radar: NOAA MRMS", "url": "https://opengeo.ncep.noaa.gov/"})
     if any(l["source"] == "geomet" for p in products for l in p["layers"]):
         credits.append({"text": "Data Source: Environment and Climate Change Canada",
-                        "url": "https://eccc-msc.github.io/open-data/licence/readme_en/"})
+                        "url": "https://eccc-msc.github.io/open-data/en/licence/"})
     if any(l["source"] == "nowcoast" for p in products for l in p["layers"]):
         credits.append({"text": "Lightning strike density: NOAA nowCOAST (NWS Ocean Prediction Center)",
                         "url": "https://nowcoast.noaa.gov/"})
