@@ -1099,6 +1099,21 @@ class WxMapTests(unittest.TestCase):
         self.assertIn("Radar: NOAA MRMS", texts)
         self.assertIsNone(radar["frames"])
 
+    def test_header_carries_the_shared_space_weather_line(self):
+        doc = forecast.build_forecast_doc(forecast.load_zones()[:1], {
+            "ncep_gefs025": [_synthetic_model(hours=72)], "ecmwf_ifs025": [_synthetic_model(hours=72)]},
+            days=3, generated_at="2026-10-31T18:00:00Z")
+        files = build_site.build(doc)
+        html = files["index.html"]
+        head = html.split('<header class="site-head">')[1].split("</header>")[0]
+        self.assertIn('data-tic-swx data-effect="hf" hidden', head)
+        self.assertIn('href="tic-swx.css"', html)
+        self.assertLess(html.index('src="tic-time.js"'), html.index('src="tic-swx.js"'))
+        csp = next(l for l in files["_headers"].splitlines() if "Content-Security-Policy" in l)
+        self.assertIn("connect-src 'self' https://cop.theintelligence.company https://noisefloor.theintelligence.company;", csp)
+        for name, pat in (("tic-swx.js", r"^/\*! tic-swx\.js v\d+\.\d+"), ("tic-swx.css", r"^/\*! tic-swx\.css v\d+\.\d+")):
+            self.assertRegex((ROOT / "site" / name).read_text(encoding="utf-8"), pat)
+
     def test_site_has_map_above_the_table_and_csp_allows_only_the_tile_hosts(self):
         doc = forecast.build_forecast_doc(forecast.load_zones()[:1], {
             "ncep_gefs025": [_synthetic_model(hours=72)], "ecmwf_ifs025": [_synthetic_model(hours=72)]},
