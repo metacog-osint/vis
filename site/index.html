@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="tic-time.css">
   <link rel="stylesheet" href="tic-tabs.css">
   <link rel="stylesheet" href="tic-fold.css">
+  <link rel="stylesheet" href="tic-swx.css">
   <link rel="stylesheet" href="style.css">
   <link rel="alternate" type="application/geo+json" title="Vis feed (GeoJSON)" href="data/feed.geojson">
   <link rel="alternate" type="application/atom+xml" title="Vis: new items and level changes" href="feeds/feed.xml">
@@ -29,6 +30,7 @@
         <h1>Vis <span class="sub">Operational weather &amp; illumination</span></h1>
         <p class="lede">How likely the next seven days’ weather is to degrade operations at a reference airfield or port in each conflict zone, from up to 82 ensemble members (NOAA GEFS 31, ECMWF IFS 51), and tonight’s light.</p>
         <p class="caveat">These are forecasts with indicative thresholds, not an official forecast and not for flight planning. <a href="https://github.com/metacog-osint/vis/blob/main/doctrine/method.md" rel="noopener">How Vis reads them</a>.</p>
+        <p class="swx-line" data-tic-swx data-effect="hf" hidden></p>
         <details class="terms" id="terms">
           <summary>Terms on this page</summary>
           <dl>
@@ -256,6 +258,7 @@
   </footer>
 
   <script src="tic-time.js"></script>
+  <script src="tic-swx.js"></script>
   <script src="tic-tabs.js" defer></script>
   <script src="tic-fold.js" defer></script>
   <script src="tic-nav.js" data-current="vis" defer data-health="on"></script>

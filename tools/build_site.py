@@ -37,6 +37,7 @@ INDEX_HTML = """<!doctype html>
   <link rel="stylesheet" href="tic-time.css">
   <link rel="stylesheet" href="tic-tabs.css">
   <link rel="stylesheet" href="tic-fold.css">
+  <link rel="stylesheet" href="tic-swx.css">
   <link rel="stylesheet" href="style.css">
   <link rel="alternate" type="application/geo+json" title="Vis feed (GeoJSON)" href="data/feed.geojson">
   <link rel="alternate" type="application/atom+xml" title="Vis: new items and level changes" href="feeds/feed.xml">
@@ -54,6 +55,7 @@ INDEX_HTML = """<!doctype html>
         <h1>Vis <span class="sub">Operational weather &amp; illumination</span></h1>
         <p class="lede">How likely the next seven days’ weather is to degrade operations at a reference airfield or port in each conflict zone, from up to 82 ensemble members (NOAA GEFS 31, ECMWF IFS 51), and tonight’s light.</p>
         <p class="caveat">These are forecasts with indicative thresholds, not an official forecast and not for flight planning. <a href="https://github.com/metacog-osint/vis/blob/main/doctrine/method.md" rel="noopener">How Vis reads them</a>.</p>
+        <p class="swx-line" data-tic-swx data-effect="hf" hidden></p>
         <details class="terms" id="terms">
           <summary>Terms on this page</summary>
           <dl>
@@ -281,6 +283,7 @@ INDEX_HTML = """<!doctype html>
   </footer>
 
   <script src="tic-time.js"></script>
+  <script src="tic-swx.js"></script>
   <script src="tic-tabs.js" defer></script>
   <script src="tic-fold.js" defer></script>
   <script src="tic-nav.js" data-current="vis" defer data-health="on"></script>
@@ -361,6 +364,7 @@ h1 .sub {
 /* Terms on this page (ideas#264): a tap target, so a phone reaches it; every number stays where it is. */
 .caveat { margin: 8px 0 0; max-width: 780px; font-size: 13px; color: var(--muted); }
 .caveat a, .terms a { color: var(--accent); }
+.swx-line { margin: 8px 0 0; max-width: 780px; font-size: 14px; }
 .terms { margin: 6px 0 0; max-width: 780px; font-size: 13px; }
 .terms summary { cursor: pointer; padding: 6px 0; min-height: 24px; color: var(--ink); }
 .terms dl { margin: 4px 0 0; }
@@ -894,7 +898,7 @@ NOT_FOUND_HTML = """<!doctype html>
 """
 
 HEADERS = """/*
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://gibs.earthdata.nasa.gov https://view.eumetsat.int https://opengeo.ncep.noaa.gov https://geo.weather.gc.ca https://nowcoast.noaa.gov; connect-src 'self' https://cop.theintelligence.company; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://gibs.earthdata.nasa.gov https://view.eumetsat.int https://opengeo.ncep.noaa.gov https://geo.weather.gc.ca https://nowcoast.noaa.gov; connect-src 'self' https://cop.theintelligence.company https://noisefloor.theintelligence.company; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(), camera=(), microphone=()
