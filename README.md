@@ -37,4 +37,5 @@ Code: GNU AGPL-3.0 (`LICENSE`). Shared and third-party files keep their own lice
 
 ## AI assistance
 
-This repository is built with AI coding assistance (Anthropic's Claude Code). The Intelligence Company is responsible for everything published here.
+The Intelligence Company builds and maintains this repository with AI coding agents (Anthropic's Claude Code).
+Automated tests run on each pull request.
