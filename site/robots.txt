@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://vis.theintelligence.company/sitemap.xml
