@@ -128,20 +128,48 @@ thunderstorm was reported on **7 resolved station-days (5%) at 2 stations**: Kig
 mostly winter shower cloud over the Baltic (Vilnius, Kaliningrad) and dry-season cloud in Myanmar; had CB counted,
 Kaliningrad would have "had thunderstorms" on all five of its resolved days. That is why CB alone does not count.
 
-**Forecasts: not yet measured.** The archive (`vis-data-YYYY-MM`, since 19 Nov) holds each run's hazard
-probabilities, not CAPE, so the past week cannot be re-scored from it. `tools/tstorm_trial.py` does the measurement:
-`fetch` reads both ensembles' CAPE and precipitation for the past days from Open-Meteo (`past_days`, so a short-lead
-hindcast, about one forecast run's worth of the free allowance), and `measure` gives, for CAPE 500, 1,000, 1,500 and
-2,500 J/kg, rain 0.5, 1 and 2.5 mm/h and one or two steps, the share of point-days that would have shown Yellow or
-Amber, and Brier, hits, misses and false alarms against the METAR outcomes above. It was written and tested offline
-on 25 Nov 2026 and **has not yet been run against Open-Meteo**; its table goes here when it has. From the first
-build with method 1.3, every run's thunderstorm probabilities are archived and scored by `vis-verify/2`, so the week
-of runs the trial needs is also the first seven days of that archive, at every lead time.
+**How the forecasts are measured.** The archive (`vis-data-YYYY-MM`, since 19 Nov) holds each run's hazard
+probabilities and leaves out CAPE, so other thresholds cannot be scored from it. `tools/tstorm_trial.py` does that
+measurement. `fetch` reads both ensembles' CAPE and precipitation for the past days from Open-Meteo, so the result is
+a short-lead hindcast and says nothing about skill several days ahead. `measure` tries CAPE lines of 500, 1,000,
+1,500 and 2,500 J/kg, rain lines of 0.5, 1 and 2.5 mm/h, and one or two steps. For each it gives the share of
+point-days that would have shown Yellow or Amber, and the Brier score, hits, misses and false alarms against METARs.
+Open-Meteo keeps the ensemble members of about the last three full days and returns nulls for earlier ones, so each
+fetch adds three days at most. `measure` leaves out a day with missing members and can pool several fetches.
 
-**Reading it.** A week of late November is the dry or cool season at most points, so it tests false alarms more than
-hits: of the 17 stations that report, only Kigali sits in a wet season now. Thresholds and the one-step rule are
-kept as the prototype had them until the trial's table and the first week of scores say otherwise; the cap comes off
-only once that evidence has been reviewed.
+### First hindcast (28 Dec 2026)
+
+This run covers three UTC days, 25 to 27 Dec 2026: 93 point-days, of which METARs resolve 51. Thunderstorms were
+reported on two of those, both at Islamabad (OPIS). The table shows the rules that reached Yellow on any point-day,
+with the forecast's own rule in bold. The other rules tried never reached Yellow. Amber is counted as if there were no cap.
+
+| CAPE (J/kg) | Rain (mm/h) | Steps | Yellow or more | Amber or more | Brier score | Hits | Misses | False alarms |
+|---|---|---|---|---|---|---|---|---|
+| 500 | 0.5 | 1 | 9.7% | 6.5% | 0.072 | 0 | 2 | 3 |
+| 500 | 0.5 | 2 | 4.3% | 1.1% | 0.042 | 0 | 2 | 0 |
+| 500 | 1 | 1 | 6.5% | 1.1% | 0.048 | 0 | 2 | 0 |
+| 1,000 | 0.5 | 1 | 4.3% | 0.0% | 0.048 | 0 | 2 | 0 |
+| **1,000** | **1** | **1** | **1.1%** | **0.0%** | **0.042** | **0** | **2** | **0** |
+| 1,500 | 0.5 | 1 | 1.1% | 0.0% | 0.041 | 0 | 2 | 0 |
+
+A forecast of zero on every day would score 0.039 on this sample, so no rule beat it. With two events, both at one
+station, the sample is too small to choose between the rules.
+
+- **Islamabad, 25 and 26 Dec.** The station reported thunder over six and a half hours on the first day and once on the
+  second. The largest CAPE in any member at a 3-hourly step was 540 J/kg, so the forecast's rule gave a probability of 0 on both days.
+  Lowering the CAPE line to 500 J/kg did not produce a hit either.
+- **Kigali, 25 to 27 Dec.** The rule gave its highest probability of the run, 29%, on 26 Dec. Kigali reported no
+  thunderstorm on these three days. Its thunderstorms on 18, 21 and 23 Dec fall before the days Open-Meteo still held.
+
+**Observations since the first week.** From 25 Nov to 27 Dec 2026, METARs resolved 560 of 1,023 station-days and
+reported a thunderstorm on 24 of them (4%), at five stations: Kigali 15, Tel Aviv (LLBG) 4, Islamabad 2, Puerto
+Princesa (RPVP) 2 and Incheon 1. Late December is the dry or cool season at most points, so any short sample tests
+false alarms more than hits.
+
+**Reading it.** The cap stays, and the CAPE, rain and step lines are unchanged. The evidence so far neither supports
+lifting the cap nor shows which line to move. Every build with method 1.3 (since 28 Dec 2026) archives its
+thunderstorm probabilities, and `vis-verify/2` scores them at every lead time. The cap comes off only once those
+scores have been reviewed.
 
 ## Likelihood, impact matrix and confidence
 
