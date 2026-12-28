@@ -2,8 +2,8 @@
 how that compares with the thunderstorms the stations reported.
 
     python tools/tstorm_trial.py metar [--metar history/metar] [--first YYYY-MM-DD] [--last YYYY-MM-DD]
-    python tools/tstorm_trial.py fetch [--past-days 10] [--out out/tstorm_trial]
-    python tools/tstorm_trial.py measure [--answers out/tstorm_trial] [--metar history/metar]
+    python tools/tstorm_trial.py fetch [--past-days 4] [--out out/tstorm_trial]
+    python tools/tstorm_trial.py measure [--answers out/tstorm_trial ...] [--metar history/metar]
 
 metar    What the METAR store says, per station and full UTC day, under the scoring rule of tools/verify.py
          (vis-verify/2): days with a thunderstorm reported (TS, VCTS or RETS), days with cumulonimbus cloud or
@@ -13,11 +13,17 @@ fetch    The two ensembles' CAPE and precipitation for every point from Open-Met
          the archived 7-day forecasts. Two models, one call per cell selection (land, sea) each: 4 calls for the 31
          points, with about the weight of one forecast run on Open-Meteo's free tier (CC BY 4.0, non-commercial; 600 calls a
          minute, 5,000 an hour, 10,000 a day): run it once, a minute away from any other Open-Meteo call. Raw answers
-         are saved next to the report so the measurement can be re-run offline.
+         are saved next to the report so the measurement can be re-run offline. Open-Meteo keeps the members of about
+         the last three full days (measured 28 Dec 2026) and answers null before that, so a longer sample needs a
+         fetch every three days, each into its own --out folder.
 measure  For each full past UTC day, point and candidate rule (CAPE line, rain line, consecutive 3-hourly steps), the
          share of members that meet it, each model weighted equally as in the forecast; then how many point-days
          would have shown at least Yellow (20%) or Amber (45%, without the trial cap), and the Brier score and hit and
-         false-alarm counts against the METAR outcome where the station's reports resolve the day.
+         false-alarm counts against the METAR outcome where the station's reports resolve the day. A day with a null at
+         any 3-hourly step is left out, never counted as a zero probability. Several --answers folders are pooled; a
+         point-day in more than one is counted once, from the first folder that holds it. The METAR store on main ends
+         on 7 Dec 2026; later reports are in the archive (tools/archive_inputs.py stores --history DIR, then --metar
+         DIR/metar).
 
 Writes out/tstorm_trial/ (git-ignored). Standard library only.
 """
@@ -142,6 +148,8 @@ def day_probs(answers_by_model, idx, day):
         if not capes or len(capes) != len(rains):
             continue
         native = [int(t[11:13]) % forecast.NATIVE_STEP_HOURS == 0 for t in times[i0:i0 + 24]]
+        if any(m[i0 + k] is None for m in capes + rains for k in range(24) if native[k]):
+            continue   # Open-Meteo no longer holds this day's members: not covered, which is not a probability of 0
         for c in CAPE_LINES:
             for r in RAIN_LINES:
                 for s in STEP_RULES:
@@ -152,53 +160,74 @@ def day_probs(answers_by_model, idx, day):
     return {k: sum(v) / len(v) for k, v in per.items()} if per else None
 
 
-def measure(answers_dir, obs_base, points):
+def load_answers(answers_dir):
+    """{model: fetch document} for one fetch folder."""
     adir = Path(answers_dir)
-    by_model = {}
-    for model in MODELS:
-        f = adir / f"{model}.json"
-        if f.exists():
-            by_model[model] = json.loads(f.read_text(encoding="utf-8"))
+    by_model = {m: json.loads((adir / f"{m}.json").read_text(encoding="utf-8"))
+                for m in MODELS if (adir / f"{m}.json").exists()}
     if not by_model:
         raise SystemExit(f"no answers in {adir}; run the fetch step first")
-    fetched = min(d["fetched_at"] for d in by_model.values())
-    order = next(iter(by_model.values()))["points"]
+    return by_model
+
+
+def point_day_probs(fetches):
+    """[(point id, day, probs)] for every full past UTC day the fetches cover, each point-day once, and the days."""
+    out = {}
+    for by_model in fetches:
+        fetched = min(d["fetched_at"] for d in by_model.values())
+        order = next(iter(by_model.values()))["points"]
+        if any(d["points"] != order for d in by_model.values()):
+            raise SystemExit("the models of one fetch list different points")
+        days = sorted({t[:10] for d in by_model.values() for a in d["answers"]
+                       for t in (a or {}).get("hourly", {}).get("time", []) if t[:10] < fetched[:10]})
+        for idx, pid in enumerate(order):
+            for day in days:
+                if (pid, day) in out:
+                    continue
+                probs = day_probs(by_model, idx, day)
+                if probs is not None:
+                    out[(pid, day)] = probs
+    return [(pid, day, out[(pid, day)]) for pid, day in sorted(out)], sorted({day for _, day in out})
+
+
+def measure(answers_dirs, obs_base, points):
+    if isinstance(answers_dirs, (str, Path)):
+        answers_dirs = [answers_dirs]
+    fetches = [load_answers(d) for d in answers_dirs]
     pts = {p["id"]: p for p in points}
-    days = sorted({t[:10] for d in by_model.values() for a in d["answers"] for t in (a or {}).get("hourly", {}).get("time", [])
-                   if t[:10] < fetched[:10]})
+    rows, days = point_day_probs(fetches)
     if not days:
         raise SystemExit("the answers hold no full past UTC day")
-    store = metar.load_range(obs_base, [(datetime.strptime(days[0], "%Y-%m-%d") + timedelta(days=k)).strftime("%Y-%m-%d")
-                                        for k in range(-1, len(days) + 1)])
+    fetched = sorted({d["fetched_at"] for by_model in fetches for d in by_model.values()})
+    wanted = sorted({(datetime.strptime(x, "%Y-%m-%d") + timedelta(days=k)).strftime("%Y-%m-%d")
+                     for x in days for k in (-1, 0, 1)})
+    store = metar.load_range(obs_base, wanted)
+    if not store:
+        raise SystemExit(f"no METARs in {obs_base} for {days[0]} to {days[-1]}; see the --metar note in this file")
     cells = {}
     per_point = {}
-    for idx, pid in enumerate(order):
+    for pid, day, probs in rows:
         p = pts.get(pid, {"id": pid, "icao": None})
-        reps = store.get(p.get("icao"), [])
-        for day in days:
-            probs = day_probs(by_model, idx, day)
-            if probs is None:
-                continue
-            o = verify.resolve_tstorm("amber", verify.steps_for(day, None), reps)[0]
-            for k, pv in probs.items():
-                c = cells.setdefault(k, {"point_days": 0, "yellow_or_more": 0, "amber_or_more": 0, "resolved": 0,
-                                         "events": 0, "brier_sum": 0.0, "hits": 0, "misses": 0, "false_alarms": 0,
-                                         "p_sum": 0.0})
-                c["point_days"] += 1
-                c["p_sum"] += pv
-                c["yellow_or_more"] += pv >= 0.20
-                c["amber_or_more"] += pv >= 0.45
-                if o in (0, 1):
-                    c["resolved"] += 1
-                    c["events"] += o
-                    c["brier_sum"] += (pv - o) ** 2
-                    c["hits"] += bool(o and pv >= 0.45)
-                    c["misses"] += bool(o and pv < 0.45)
-                    c["false_alarms"] += bool(not o and pv >= 0.45)
-            pp = per_point.setdefault(pid, {"icao": p.get("icao"), "days": 0, "p_chosen": [], "observed": []})
-            pp["days"] += 1
-            pp["p_chosen"].append(round(probs[CHOSEN], 3))
-            pp["observed"].append(o)
+        o = verify.resolve_tstorm("amber", verify.steps_for(day, None), store.get(p.get("icao"), []))[0]
+        for k, pv in probs.items():
+            c = cells.setdefault(k, {"point_days": 0, "yellow_or_more": 0, "amber_or_more": 0, "resolved": 0,
+                                     "events": 0, "brier_sum": 0.0, "hits": 0, "misses": 0, "false_alarms": 0,
+                                     "p_sum": 0.0})
+            c["point_days"] += 1
+            c["p_sum"] += pv
+            c["yellow_or_more"] += pv >= 0.20
+            c["amber_or_more"] += pv >= 0.45
+            if o in (0, 1):
+                c["resolved"] += 1
+                c["events"] += o
+                c["brier_sum"] += (pv - o) ** 2
+                c["hits"] += bool(o and pv >= 0.45)
+                c["misses"] += bool(o and pv < 0.45)
+                c["false_alarms"] += bool(not o and pv >= 0.45)
+        pp = per_point.setdefault(pid, {"icao": p.get("icao"), "days": [], "p_chosen": [], "observed": []})
+        pp["days"].append(day)
+        pp["p_chosen"].append(round(probs[CHOSEN], 3))
+        pp["observed"].append(o)
     rules = []
     for (cape, rain, steps), c in sorted(cells.items()):
         rules.append({"cape_j_kg": cape, "rain_mm_h": rain, "steps": steps, "point_days": c["point_days"],
@@ -210,7 +239,7 @@ def measure(answers_dir, obs_base, points):
                       "hits_at_45": c["hits"], "misses_at_45": c["misses"], "false_alarms_at_45": c["false_alarms"],
                       "chosen": (cape, rain, steps) == CHOSEN})
     return {"method": "vis-ensemble-1.3 trial", "fetched_at": fetched, "first_day": days[0], "last_day": days[-1],
-            "models": sorted(by_model), "lead": "short (Open-Meteo past hours from successive runs)",
+            "days": days, "models": sorted({m for by_model in fetches for m in by_model}), "lead": "short (Open-Meteo past hours from successive runs)",
             "observations": verify.METHOD, "rules": rules, "points": per_point}
 
 
@@ -225,7 +254,7 @@ def _print_metar(doc):
 
 
 def _print_measure(doc):
-    print(f"Trial {doc['first_day']} to {doc['last_day']} ({', '.join(doc['models'])}; lead {doc['lead']})")
+    print(f"Trial {doc['first_day']} to {doc['last_day']}, {len(doc['days'])} days ({', '.join(doc['models'])}; lead {doc['lead']})")
     print(f"{'CAPE':>5} {'rain':>4} {'steps':>5} {'pt-days':>7} {'>=Y':>6} {'>=A':>6} {'res':>4} {'ev':>3} "
           f"{'Brier':>6} {'hit':>3} {'miss':>4} {'FA':>3}")
     for r in doc["rules"]:
@@ -244,10 +273,10 @@ def main(argv=None):
     m.add_argument("--last", default=None)
     m.add_argument("--out", default=str(ROOT / "out" / "tstorm_trial" / "metar.json"))
     f = sub.add_parser("fetch")
-    f.add_argument("--past-days", type=int, default=10)
+    f.add_argument("--past-days", type=int, default=4)
     f.add_argument("--out", default=str(ROOT / "out" / "tstorm_trial"))
     s = sub.add_parser("measure")
-    s.add_argument("--answers", default=str(ROOT / "out" / "tstorm_trial"))
+    s.add_argument("--answers", nargs="+", default=[str(ROOT / "out" / "tstorm_trial")])
     s.add_argument("--metar", default=str(ROOT / "history" / "metar"))
     s.add_argument("--out", default=str(ROOT / "out" / "tstorm_trial" / "report.json"))
     a = ap.parse_args(argv)

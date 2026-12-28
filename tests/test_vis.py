@@ -2189,6 +2189,23 @@ class ThunderstormTests(unittest.TestCase):
             high = next(r for r in rep["rules"] if r["cape_j_kg"] == 1500.0 and r["rain_mm_h"] == 1.0 and r["steps"] == 1)
             self.assertEqual(high["share_amber_or_more"], 0.0)
             self.assertEqual(rep["points"]["13_Korea"]["p_chosen"], [1.0, 1.0])
+            # A second fetch of the same days adds nothing: each point-day counts once
+            again = tt.measure([d, d], d / "metar", points)
+            self.assertEqual(next(r for r in again["rules"] if r["chosen"])["point_days"], 4)
+            # Hours Open-Meteo no longer holds come back null: that day is left out, not scored as probability 0
+            for f in d.glob("*.json"):
+                old = json.loads(f.read_text(encoding="utf-8"))
+                for a in old["answers"]:
+                    for k, v in a["hourly"].items():
+                        if k != "time":
+                            a["hourly"][k] = [None] * 24 + v[24:]
+                f.write_text(json.dumps(old), encoding="utf-8")
+            short = tt.measure(d, d / "metar", points)
+            self.assertEqual(short["days"], ["2026-11-23"])
+            self.assertEqual(next(r for r in short["rules"] if r["chosen"])["point_days"], 2)
+            self.assertEqual(short["points"]["13_Korea"]["p_chosen"], [1.0])
+            with self.assertRaises(SystemExit):
+                tt.measure(d, d / "no-store", points)                      # no METARs at all is an error, not "unresolved"
             summary = tt.metar_summary(d / "metar", "2026-11-17", "2026-11-23", points)
             st = {r["icao"]: r for r in summary["stations"]}
             self.assertEqual(st["HRYR"]["days_thunder"], ["2026-11-17"])
