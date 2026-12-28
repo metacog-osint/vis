@@ -27,7 +27,7 @@ import verify  # noqa: E402  (the resolution rule states verify's own test)
 import gefs  # noqa: E402  (the ceiling source's limits)
 
 SITE = "https://vis.theintelligence.company"
-METHOD = "vis-ensemble-1.2"
+METHOD = "vis-ensemble-1.3"  # 1.3: the thunderstorm hazard, on trial
 LANGUAGE_KEY = "https://github.com/metacog-osint/tic-doctrine/blob/main/docs/language-key.md"
 DOCTRINE = ROOT / "doctrine"
 CONTRACT_REV = "2.2"  # feed contract revision 2.2; last_change is filled by the kit's history step
@@ -161,6 +161,16 @@ def _metar_element(hdef: dict, level: str) -> str:
     return f"{hdef['name'].lower()} {op} {thr:g} {hdef['unit']}"
 
 
+def _limit_text(hdef: dict, level: str) -> str:
+    """A hazard's line at one level in words: "65.0 km/h", or for thunderstorms "CAPE >= 1000 J/kg with
+    precipitation >= 1 mm/h at the same 3-hourly model step"."""
+    if hdef["id"] == "tstorm":
+        w = hdef["with"]
+        return (f"CAPE >= {hdef[level]:g} J/kg with precipitation >= {w[level]:g} mm/h at the same 3-hourly "
+                f"model step")
+    return f"{hdef[level]} {hdef['unit']}"
+
+
 def _resolution_rule(station: str, icao: str, hdef: dict, level: str, day_str: str,
                      day_from: str | None = None, day_until: str | None = None, carry: bool = True) -> str:
     """The rule a forecast is resolved by: for the hazards tools/verify.py scores, exactly its test (the report nearest
@@ -168,6 +178,17 @@ def _resolution_rule(station: str, icao: str, hdef: dict, level: str, day_str: s
     the event in station terms and why Vis does not score it from METARs."""
     thr = hdef[level]
     steps = _steps(hdef, day_str, day_from, day_until, carry)
+    if hdef["id"] == "tstorm":
+        # Method vis-verify/2 (doctrine/method.md, "Verification"): what the report says, not a measured value.
+        what = ("a strong thunderstorm: heavy (+TS), with hail (TS with GR) or with a gust of 65 km/h or more"
+                if level == "red" else
+                "a thunderstorm: TS in present weather with any intensity or precipitation (TS, -TSRA, TSGR ...), "
+                "VCTS in the vicinity, or RETS as recent weather")
+        return (f"Yes if any METAR or SPECI from {icao} ({station}) timed from the forecast's first 3-hourly step to "
+                f"the end of {day_str} UTC reports {what}. Cumulonimbus cloud or lightning remarks alone, trend "
+                f"groups (TEMPO, BECMG) and reports marked TSNO do not count. No if a report sits within "
+                f"{verify.NEAR_MIN} minutes of at least {round(verify.MIN_COVERAGE * 100)}% of the 3-hourly steps; "
+                f"otherwise unresolved, because a missing report is not a no.")
     if hdef["id"] in verify.SCORED:
         return (f"Yes if the {icao} ({station}) METAR nearest each step, within {verify.NEAR_MIN} minutes, reports "
                 f"{_metar_element(hdef, level)} {steps}. No if reports cover at least "
@@ -370,9 +391,10 @@ def build_feed(forecast_doc: dict) -> dict:
         title = (f"{z['name']} ({where}): {col_72h.upper()} 72h weather window — "
                  f"{hdef['name'].lower()} {term['term'].lower()} ({round(prob * 100)}%) on {peak_day}; "
                  f"tonight {dark_h:.1f} h low-light dark")
-        summary = (f"Across {best_hval['members']} ensemble members, {hdef['name'].lower()} at {station} ({icao}) is "
+        verb = "are" if best_hid == "tstorm" else "is"   # "thunderstorms ... are"
+        summary = (f"Across {best_hval['members']} ensemble members, {hdef['name'].lower()} at {station} ({icao}) {verb} "
                    f"{term['term'].lower()} ({term['band_label']}) to reach the {level} threshold "
-                   f"({hdef[level]} {hdef['unit']}) on {peak_day} UTC (72-hour stoplight: {col_72h.title()}). "
+                   f"({_limit_text(hdef, level)}) on {peak_day} UTC (72-hour stoplight: {col_72h.title()}). "
                    f"Tonight's lunar illumination is {round((tonight.get('moon_lit') or 0) * 100)}% with "
                    f"{dark_h:.1f} hours of nautical darkness under low moon.")
         per = best_hval.get("by_model") or {}
@@ -381,6 +403,9 @@ def build_feed(forecast_doc: dict) -> dict:
             hits = "red_hits" if level == "red" else "amber_hits"
             summary += (" By model: " + ", ".join(f"{names.get(k, k)} {v[hits]} of {v['members']}" for k, v in per.items())
                         + (", weighted equally." if len(per) > 1 else "."))
+        if best_hid == "tstorm" and best_hval.get("capped_from"):
+            summary += (f" Thunderstorms are on trial, so this {best_hval['capped_from'].title()} shows as "
+                        f"{hdef['max_colour'].title()} until their scores against METARs have been read.")
         if held:
             summary += f" Not sent to COP as a warning: {'; '.join(held)}."
 
@@ -420,7 +445,9 @@ def build_feed(forecast_doc: dict) -> dict:
             "alternatives": [
                 {
                     "hypothesis": "Weather remains below the operational threshold or passes in brief (< 3 h) local showers",
-                    "tell_apart": f"Subsequent 00Z/12Z ensemble runs drop below 20% member agreement or METAR at {icao} stays under {hdef[level]} {hdef['unit']}",
+                    "tell_apart": (f"Subsequent 00Z/12Z ensemble runs drop below 20% member agreement or METARs at {icao} report no thunderstorm"
+                                   if best_hid == "tstorm" else
+                                   f"Subsequent 00Z/12Z ensemble runs drop below 20% member agreement or METAR at {icao} stays under {hdef[level]} {hdef['unit']}"),
                 },
                 {
                     "hypothesis": "Single-model bias between NOAA GEFS and ECMWF IFS inflates the tail probability",
