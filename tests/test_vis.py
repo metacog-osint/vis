@@ -1112,7 +1112,8 @@ class WxMapTests(unittest.TestCase):
         self.assertIn('href="tic-swx.css"', html)
         self.assertLess(html.index('src="tic-time.js"'), html.index('src="tic-swx.js"'))
         csp = next(l for l in files["_headers"].splitlines() if "Content-Security-Policy" in l)
-        self.assertIn("connect-src 'self' https://cop.theintelligence.company https://noisefloor.theintelligence.company;", csp)
+        self.assertIn("connect-src 'self' https://cop.theintelligence.company https://noisefloor.theintelligence.company "
+                      "https://cloudflareinsights.com;", csp)
         for name, pat in (("tic-swx.js", r"^/\*! tic-swx\.js v\d+\.\d+"), ("tic-swx.css", r"^/\*! tic-swx\.css v\d+\.\d+")):
             self.assertRegex((ROOT / "site" / name).read_text(encoding="utf-8"), pat)
 
@@ -1128,7 +1129,7 @@ class WxMapTests(unittest.TestCase):
         self.assertIn("img-src 'self' data: https://gibs.earthdata.nasa.gov https://view.eumetsat.int "
                       "https://opengeo.ncep.noaa.gov https://geo.weather.gc.ca https://nowcoast.noaa.gov;", csp)
         self.assertIn('id="wx-overlays"', html)
-        self.assertIn("script-src 'self';", csp)
+        self.assertIn("script-src 'self' https://static.cloudflareinsights.com;", csp)   # the page view counter
         self.assertTrue((ROOT / "site" / "wxmap.js").exists())
         self.assertTrue((ROOT / "site" / "vendor" / "leaflet" / "leaflet.js").exists())
         outlines = json.loads((ROOT / "site" / "geo" / "outlines.json").read_text(encoding="utf-8"))

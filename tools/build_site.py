@@ -302,6 +302,7 @@ INDEX_HTML = """<!doctype html>
   <script type="module" src="vis.js"></script>
   <script type="module" src="wxmap.js"></script>
   <script type="module" src="swx.js"></script>
+  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "b57ed2949a6842e5a45837b0b6f8aef2"}'></script>
 </body>
 </html>
 """
@@ -907,12 +908,13 @@ NOT_FOUND_HTML = """<!doctype html>
 <footer class="wrap site-foot">
   <p>Vis, The Intelligence Company. Public information only, non-commercial. <a href="https://theintelligence.company/tradecraft/">Tradecraft</a>.</p>
 </footer>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "b57ed2949a6842e5a45837b0b6f8aef2"}'></script>
 </body>
 </html>
 """
 
 HEADERS = """/*
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://gibs.earthdata.nasa.gov https://view.eumetsat.int https://opengeo.ncep.noaa.gov https://geo.weather.gc.ca https://nowcoast.noaa.gov; connect-src 'self' https://cop.theintelligence.company https://noisefloor.theintelligence.company; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: https://gibs.earthdata.nasa.gov https://view.eumetsat.int https://opengeo.ncep.noaa.gov https://geo.weather.gc.ca https://nowcoast.noaa.gov; connect-src 'self' https://cop.theintelligence.company https://noisefloor.theintelligence.company https://cloudflareinsights.com; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(), camera=(), microphone=()
