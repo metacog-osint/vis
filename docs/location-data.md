@@ -28,7 +28,7 @@ page's `#zone-<id>` row), for example `01_Ukraine_Conflict`.
 | Each model's spread (10th, 50th and 90th percentile every 3 hours) | the same ensemble runs | `tools/forecast.py`, joined by `tools/locations.py` | every build |
 | Latest METAR | NOAA Aviation Weather Center data API, public domain, through Vis's append-only store `history/metar` (the same reports the forecast scores use) | `tools/metar.py`, then `tools/locations.py` | every build |
 | Current TAF | the same API, one call for every station | `tools/locations.py` (through `tools/metar.py`) | every build |
-| Normals (1991–2020), records (1991 to last year: now 1991–2025), monthly normals, Köppen–Geiger class | ERA5 via Open-Meteo Historical API, CC BY 4.0 | `tools/climate.py` | a few points a day until all are filled, then once a year |
+| Normals (1991–2020), records (1991 to the last full year; a year counts from 11 January of the next one, once ERA5 has all its days), monthly normals, Köppen–Geiger class | ERA5 via Open-Meteo Historical API, CC BY 4.0 | `tools/climate.py` | a few points a day until all are filled, then once a year |
 | Sunrise, sunset, solar noon, day length, moon phase, twilight | computed by Vis (Meeus), like the existing moon fields | `tools/astro.py` | every build |
 | Station and model-cell elevation | Open-Meteo Elevation API (Copernicus DEM GLO-90), from the grid check | `tools/forecast.py` | every build |
 
@@ -37,7 +37,7 @@ treats as a forecast still come from the ensembles. The charts show the determin
 colours above it.
 
 Normals and records are ERA5's 0.25° grid cell, not the station's own record, so a coastal or mountain station can
-differ from them by a few degrees. Records are "highest/lowest in ERA5 since 1991" (1991–2025), with the year.
+differ from them by a few degrees. Records are "highest/lowest in ERA5 since 1991", with the year.
 
 **Things that age are read against the viewer's clock.** The METAR is the newest report in the store within 48 hours
 before the build; the file gives its `obs_time` and no age, and the page works the age out when it is drawn, marks the

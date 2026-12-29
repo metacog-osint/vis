@@ -1758,6 +1758,29 @@ class LocationTests(unittest.TestCase):
         metar.append(d, reps)
         return d
 
+    def test_a_record_year_counts_only_once_era5_has_all_its_days(self):
+        import contextlib
+        import io
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "climate.json"
+            path.write_text(json.dumps({"schema": climate.SCHEMA, "points": {}}), encoding="utf-8")
+            for day, want in (("2026-12-31", 2025), ("2027-01-01", 2025), ("2027-01-10", 2025), ("2027-01-11", 2026),
+                              ("2027-12-31", 2026)):
+                class Clock(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return datetime.fromisoformat(day + "T14:10:00+00:00")
+                seen = []
+                with mock.patch.object(climate, "datetime", Clock), contextlib.redirect_stdout(io.StringIO()), \
+                        mock.patch.object(climate, "needs", lambda entry, first, last: seen.append(last) or False):
+                    climate.main(["--cache", str(path)])
+                self.assertEqual(set(seen), {want}, day)
+
+    def test_the_page_names_no_fixed_end_year_for_the_records(self):
+        self.assertNotRegex((ROOT / "tools" / "build_site.py").read_text(encoding="utf-8"), r"1991.20(2[1-9]|[3-9]\d)")
+
     def test_location_file_joins_forecast_metar_store_and_climate_and_never_raises(self):
         import tempfile
         doc = self._doc()

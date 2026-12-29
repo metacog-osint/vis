@@ -76,7 +76,7 @@
    "use": "ingest",
    "grade": "B2",
    "independence_group": "ecmwf-reanalysis",
-   "descriptor": "Daily ERA5 history at 0.25 deg per point: 1991-2020 normals, records for 1991-2025 and a Koppen-Geiger class (added 22 Nov 2026). A grid-cell climate, not the station's own record."
+   "descriptor": "Daily ERA5 history at 0.25 deg per point: 1991-2020 normals, records since 1991 and a Koppen-Geiger class (added 22 Nov 2026). A grid-cell climate, not the station's own record."
   },
   {
    "id": "open-meteo-elevation",

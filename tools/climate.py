@@ -27,7 +27,7 @@ import json
 import os
 import sys
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -251,6 +251,12 @@ def save_cache(path, doc):
     os.replace(tmp, path)
 
 
+def last_full_year(now):
+    """The last year whose days ERA5 has in full: it reaches Open-Meteo about 6 days late, so a year counts from
+    11 January of the next one. Before that, a record period would name a year whose last days are missing."""
+    return (now - timedelta(days=10)).year - 1
+
+
 def needs(entry, first_year, last_year):
     return not entry or entry.get("method") != METHOD or entry.get("records_period") != f"{first_year}-{last_year}"
 
@@ -261,7 +267,7 @@ def main(argv=None):
     ap.add_argument("--points", default=os.path.join(ROOT, "config", "points.json"))
     ap.add_argument("--max-points", type=int, default=4)
     ap.add_argument("--first-year", type=int, default=NORMAL_PERIOD[0])
-    ap.add_argument("--last-year", type=int, default=datetime.now(timezone.utc).year - 1)
+    ap.add_argument("--last-year", type=int, default=last_full_year(datetime.now(timezone.utc)))
     ap.add_argument("--probe", action="store_true")
     ap.add_argument("--fresh", action="store_true", help="start an empty cache when the file is missing")
     a = ap.parse_args(argv)
