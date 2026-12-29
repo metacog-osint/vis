@@ -302,7 +302,7 @@ INDEX_HTML = """<!doctype html>
   <script type="module" src="vis.js"></script>
   <script type="module" src="wxmap.js"></script>
   <script type="module" src="swx.js"></script>
-  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "b57ed2949a6842e5a45837b0b6f8aef2"}'></script>
+  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "b57ed2949a6842e5a45837b0b6f8aef2", "spa": false}'></script>
 </body>
 </html>
 """
@@ -908,7 +908,7 @@ NOT_FOUND_HTML = """<!doctype html>
 <footer class="wrap site-foot">
   <p>Vis, The Intelligence Company. Public information only, non-commercial. <a href="https://theintelligence.company/tradecraft/">Tradecraft</a>.</p>
 </footer>
-<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "b57ed2949a6842e5a45837b0b6f8aef2"}'></script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "b57ed2949a6842e5a45837b0b6f8aef2", "spa": false}'></script>
 </body>
 </html>
 """
