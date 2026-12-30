@@ -396,7 +396,7 @@ def join_rows(observed, pairs, hazards=None):
                              "why": ob.get("why") if o else "no observation line",
                              "threshold": ob.get("threshold"), "criterion": ob.get("criterion"),
                              "unit": UNITS.get(hid),
-                             "ceiling_method": pr.get("ceiling_method")})
+                             "ceiling_method": pr.get("ceiling_method"), "carry": bool(pr.get("carry"))})
     return rows
 
 

@@ -15,7 +15,8 @@
  },
  "points": 31,
  "stations": 20,
- "stored": 24459,
+ "stored": 36611,
+ "one_per_run": 24459,
  "resolved": {
   "forecasts": 13078,
   "station_days": 714
@@ -44,6 +45,26 @@
   "forecasts": 216,
   "station_days": 13
  },
+ "by_rule": [
+  {
+   "rule": "inside the UTC day",
+   "forecasts": 6912,
+   "station_days": 467,
+   "events": 134,
+   "skill": -0.684,
+   "warnings": 181,
+   "hits": 15
+  },
+  {
+   "rule": "may finish at 00 UTC",
+   "forecasts": 6166,
+   "station_days": 367,
+   "events": 301,
+   "skill": 0.149,
+   "warnings": 281,
+   "hits": 139
+  }
+ ],
  "score": {
   "n": 13078,
   "events": 435,

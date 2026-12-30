@@ -28,7 +28,8 @@
       25 station-days. The sample runs from 19 November 2026 to 29 December 2026.</p>
 
     <h2>Question</h2>
-    <p>When Vis gives a chance that visibility at an airfield will fall to 1,000 m or less, how often does that happen?</p>
+    <p>When Vis gives a chance that visibility at an airfield will be 1,000 m or less at two consecutive 3-hourly steps, how
+      often does that happen?</p>
 
     <h2>Rule</h2>
     <p>Each of the 31 members of NOAA’s Global Ensemble Forecast System (GEFS) gives a visibility every 3 hours. A member
@@ -36,19 +37,22 @@
       second step may be 00 UTC on the next day. The chance is the share of members that count. Vis’s colour rule turns Red when the chance of this threshold reaches 45%.</p>
 
     <h2>Data</h2>
-    <p>Vis stored 24,459 forecasts for 31 points, from zero to six days ahead. It keeps one
-      forecast for each model run. The airfields’ own reports (METARs, from NOAA’s Aviation Weather Center) could settle
+    <p>Vis stored 36,611 forecasts for 31 points, from zero to six days ahead. The members come through
+      <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (CC BY 4.0). This page uses the latest forecast from each model run,
+      which leaves 24,459. The airfields’ own reports (METARs, from NOAA’s Aviation Weather Center) could settle
       13,078 of them at 20 stations. Those forecasts cover 714 station-days, and
       23 of those station-days had low visibility.</p>
 
     <h2>Definitions</h2>
     <dl class="eval-defs">
-      <dt>Event</dt><dd>The station reported visibility at or below 1,000 m at two consecutive 3-hourly steps.</dd>
+      <dt>Event</dt><dd>The station reported visibility at or below 1,000 m at two consecutive 3-hourly steps. Each step takes the
+        nearest report within 60 minutes.</dd>
       <dt>Hit</dt><dd>Vis gave a chance of 45% or more, and the event followed.</dd>
       <dt>False alarm</dt><dd>Vis gave a chance of 45% or more, and the event did not follow.</dd>
       <dt>Miss</dt><dd>The event followed a chance below 45%.</dd>
-      <dt>Station-day</dt><dd>One station on one UTC day. Several forecasts for it share one outcome, so this count shows
-        better than the number of forecasts how much evidence there is.</dd>
+      <dt>Station-day</dt><dd>One station on one UTC day. Several forecasts for it usually share one outcome, so this count shows
+        better than the number of forecasts how much evidence there is. A forecast made during the day covers only the hours
+        left, so its outcome can differ.</dd>
     </dl>
 
     <h2>Results</h2>
@@ -59,11 +63,14 @@
         match. The hollow diamonds leave out Srinagar, which had 199 of the 435 events.</figcaption></figure>
     <ul>
       <li>Vis gave a chance of 45% or more in 462 forecasts. 154 were hits and 308 were false alarms.</li>
-      <li>It missed 281 of the 435 forecasts that an event followed. In 216 of them, on
-        13 station-days, it had given less than 5%.</li>
+      <li>An event followed 435 forecasts. In 281 of them the chance was below 45%, which makes them misses. In
+        216 of those, on 13 station-days, the chance was below 5%.</li>
       <li>The Brier skill score is −0.11, where 0 matches a forecast that always gives the average rate
         (3.3%). Its 95% interval runs from −0.75 to +0.18. The sample therefore cannot settle whether the
         forecast as a whole is worse than the average rate.</li>
+      <li>Against each station’s own average rate the score is −0.43, with an interval from
+        −1.30 to −0.10. This reference is harder, because its rates come from the same sample. The
+        forecast did worse than it across the whole interval.</li>
       <li>The band from 95 to 100% did better. Low visibility followed 60.9% of the time, in 169 forecasts at
         2 stations on 19 station-days.</li>
     </ul>
@@ -76,11 +83,12 @@
     <ul>
       <li><b>High chances were far too high.</b> At Vilnius, 49 of the 195 forecasts of 45% or more were followed by low
         visibility. At Kaliningrad, 0 of 38 were.</li>
-      <li><b>Some places were never forecast.</b> Islamabad, Mandalay and Kigali had low visibility on
+      <li><b>Some places were never forecast.</b> Islamabad, Mandalay and Kigali had an event on
         7 station-days, and Vis never gave them a chance of 45% or more.</li>
-      <li><b>The probable cause is the model field.</b> GEFS works at about 25 km and carries no smoke, dust or pollution in its
-        visibility, so it cannot show valley fog or winter smog well. The <a href="https://github.com/metacog-osint/vis/blob/main/research/visibility-fog.md" rel="noopener">fog and haze study</a>
-        gives this as an explanation to test.</li>
+      <li><b>The causes are not proven.</b> A possible cause of the misses is the model’s visibility. GEFS works at about 25 km and
+        carries no smoke, dust or pollution there, so valley fog and winter smog can be absent from it. The false alarms at
+        Vilnius and Kaliningrad are not explained. The <a href="https://github.com/metacog-osint/vis/blob/main/research/visibility-fog.md" rel="noopener">fog and haze study</a>
+        gives these causes as explanations to test.</li>
     </ul>
 
     <h2>What changed</h2>
@@ -88,26 +96,32 @@
       <li><b>A limit on the colour.</b> Since 6 December 2026 Vis shows visibility at most Yellow, whatever chance the model
         gives (<a href="https://github.com/metacog-osint/vis/commit/0331341" rel="noopener">commit 0331341</a>). The chances are still stored and scored, and this page scores them without the limit.</li>
       <li><b>A fog rule was tested and rejected.</b> It used dew point and wind from two models. With a dew-point gap of at most
-        1 °C and wind of at most 3 m/s, 93% of the days it flagged did not have low visibility (3,000 m or less) (<a href="https://github.com/metacog-osint/vis/commit/6cd6fd7" rel="noopener">commit 6cd6fd7</a>).</li>
-      <li><b>A haze term was tested and rejected.</b> It used forecasts of fine-particle pollution. For visibility of 3,000 m or less, skill rose from
-        −0.12 to +0.12 over 19 stations. Without Srinagar and Islamabad it did not improve, at −0.26 before and after
-        (<a href="https://github.com/metacog-osint/vis/commit/43196e9" rel="noopener">commit 43196e9</a>).</li>
+        1 °C and wind of at most 3 m/s, 54 of the 58 station-days it flagged did not have visibility of 3,000 m or less.
+        At 1,000 m it was wrong on 57 of 58 (<a href="https://github.com/metacog-osint/vis/commit/6cd6fd7" rel="noopener">commit 6cd6fd7</a>).</li>
+      <li><b>A haze term was tested and rejected.</b> It used model values of fine-particle pollution. For visibility of 3,000 m or less, its best setting
+        raised skill from −0.12 to +0.12 over 19 stations. Without Srinagar and Islamabad it did not improve, at −0.26 before and after.
+        At 1,000 m no setting helped. The pollution values were close to the time of the event, which is an easier test than a real
+        forecast (<a href="https://github.com/metacog-osint/vis/commit/43196e9" rel="noopener">commit 43196e9</a>).</li>
     </ul>
 
     <h2>Limits</h2>
     <ul>
       <li>The sample is 41 days of one season, with 23 event station-days at 6 stations.</li>
-      <li>Spells of fog last several days. The intervals redraw days one at a time, so the true intervals are wider.</li>
+      <li>Spells of fog last several days. The intervals redraw days one at a time, so the true intervals are probably wider.</li>
+      <li>The rule changed during the sample. Before 9 December a member’s two steps had to fall inside one UTC day. Skill was −0.68 under
+        that rule (6,912 forecasts, with 15 hits in 181 of 45% or more) and +0.15 under the present one (6,166 forecasts, with
+        139 hits in 281). The weather also differed, so this does not show that the change made the forecast better.</li>
       <li>Mandalay reports for part of the day only. A quiet day there cannot be settled and a foggy day can, so all 35 of its
         settled forecasts are events, out of 789 stored.</li>
       <li>11 of the 31 points have no usable reports, so nothing is known about the forecast there.</li>
     </ul>
 
     <h2>Order of rule and result</h2>
-    <p>The 1,000 m limit is in the repository’s <a href="https://github.com/metacog-osint/vis/commit/7c597e2" rel="noopener">first commit</a>, dated 4 November 2026. The two-step rule is in a
-      <a href="https://github.com/metacog-osint/vis/commit/0251cec" rel="noopener">commit dated 16 November</a>. Both came before the first scored forecast, on 19 November. The scoring rule reached GitHub
+    <p>The 1,000 m limit is in the repository’s <a href="https://github.com/metacog-osint/vis/commit/7c597e2" rel="noopener">first commit</a>, dated 4 November 2026. The <a href="https://github.com/metacog-osint/vis/blob/main/doctrine/method.md" rel="noopener">method</a>
+      dates the two-step rule to 16 November. Both dates come before the first scored forecast, on 19 November. The scoring rule reached GitHub
       with the <a href="https://github.com/metacog-osint/vis/commit/4a5a9b8" rel="noopener">first five days of scores</a> on 24 November, so it was not published before those results. The limit at Yellow
-      followed the scores to 5 December. The definitions of hit, false alarm and miss were written for this page, after the results were known.</p>
+      followed the scores to 5 December. The <a href="https://github.com/metacog-osint/vis/commit/69676c4" rel="noopener">change of 9 December</a> let a member’s two steps cross 00 UTC, in the
+      forecast and in the scoring, and it also came after results were known. The definitions of hit, false alarm and miss were written for this page, after the results were known.</p>
 
     <h2>Reproduce the tables</h2>
     <p>Run <code>python tools/eval_visibility.py</code> in the <a href="https://github.com/metacog-osint/vis" rel="noopener">repository</a>. It needs Python and no other package. It reads the

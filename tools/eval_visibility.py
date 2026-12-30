@@ -72,7 +72,8 @@ def band_intervals(rows: list[dict]) -> dict:
 def compute(verify_dir: Path = ROOT / "history" / "verify") -> dict:
     pairs, h_pairs = first_lines(verify_dir / "pairs.jsonl", PAIRS)
     observed, h_obs = first_lines(verify_dir / "observed.jsonl", OBSERVED)
-    use = [r for r in verify.one_per_run(verify.join_rows(observed, pairs, {HAZARD})) if r["level"] == LEVEL]
+    stored = [r for r in verify.join_rows(observed, pairs, {HAZARD}) if r["level"] == LEVEL]
+    use = verify.one_per_run(stored)
     ok = [r for r in use if r["outcome"] in (0, 1) and isinstance(r["p"], (int, float))]
     events = [r for r in ok if r["outcome"]]
     warned = [r for r in ok if r["p"] >= WARN]
@@ -100,15 +101,24 @@ def compute(verify_dir: Path = ROOT / "history" / "verify") -> dict:
         "first_day": days[0], "last_day": days[-1], "days": len(days),
         "source": {"pairs_lines": PAIRS, "pairs_sha256": h_pairs, "observed_lines": OBSERVED, "observed_sha256": h_obs},
         "points": len({r["zone"] for r in use}), "stations": len({r["zone"] for r in ok}),
-        "stored": len(use), "resolved": tally(ok), "events": tally(events),
+        "stored": len(stored), "one_per_run": len(use), "resolved": tally(ok), "events": tally(events),
         "warnings": tally(warned), "hits": tally([r for r in warned if r["outcome"]]),
         "false_alarms": tally([r for r in warned if not r["outcome"]]),
         "misses": tally([r for r in events if r["p"] < WARN]),
         "misses_under_5_percent": tally([r for r in events if r["p"] < 0.05]),
+        "by_rule": [rule_split("inside the UTC day", [r for r in ok if not r["carry"]]),
+                    rule_split("may finish at 00 UTC", [r for r in ok if r["carry"]])],
         "score": cell, "by_station": stations,
         "other_stations": {"stations": len({r["zone"] for r in rest}), **tally(rest),
                            "highest_p": max((r["p"] for r in rest), default=None)},
     }
+
+
+def rule_split(name: str, rows: list[dict]) -> dict:
+    """The forecasts scored under one version of the two-step rule (it changed on 9 December 2026)."""
+    warned = [r for r in rows if r["p"] >= WARN]
+    return {"rule": name, **tally(rows), "events": sum(r["outcome"] for r in rows),
+            "skill": round(verify._skills(rows)[1], 3), "warnings": len(warned), "hits": sum(r["outcome"] for r in warned)}
 
 
 def pc(v: float) -> str:
@@ -155,6 +165,7 @@ def page(res: dict) -> str:
     by = {x["station"]: x for x in res["by_station"]}
     never = [x for x in res["by_station"] if x["events"] and not x["warnings"]]
     iv, w = s["interval"], s["without_top_station"]
+    old, new = res["by_rule"]
     span = f'{day(res["first_day"])} to {day(res["last_day"])}'
     title = "Evaluation of the low-visibility forecast"
     desc = (f"When Vis gave an 80 to 95% chance of visibility at or below 1,000 m, it followed {vl['observed']:.0%} of the time. "
@@ -191,7 +202,8 @@ def page(res: dict) -> str:
       {vl["station_days"]} station-days. The sample runs from {span}.</p>
 
     <h2>Question</h2>
-    <p>When Vis gives a chance that visibility at an airfield will fall to 1,000 m or less, how often does that happen?</p>
+    <p>When Vis gives a chance that visibility at an airfield will be 1,000 m or less at two consecutive 3-hourly steps, how
+      often does that happen?</p>
 
     <h2>Rule</h2>
     <p>Each of the 31 members of NOAA’s Global Ensemble Forecast System (GEFS) gives a visibility every 3 hours. A member
@@ -199,19 +211,22 @@ def page(res: dict) -> str:
       second step may be 00 UTC on the next day. The chance is the share of members that count. Vis’s colour rule turns Red when the chance of this threshold reaches 45%.</p>
 
     <h2>Data</h2>
-    <p>Vis stored {res["stored"]:,} forecasts for {res["points"]} points, from zero to six days ahead. It keeps one
-      forecast for each model run. The airfields’ own reports (METARs, from NOAA’s Aviation Weather Center) could settle
+    <p>Vis stored {res["stored"]:,} forecasts for {res["points"]} points, from zero to six days ahead. The members come through
+      <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (CC BY 4.0). This page uses the latest forecast from each model run,
+      which leaves {res["one_per_run"]:,}. The airfields’ own reports (METARs, from NOAA’s Aviation Weather Center) could settle
       {res["resolved"]["forecasts"]:,} of them at {res["stations"]} stations. Those forecasts cover {res["resolved"]["station_days"]} station-days, and
       {res["events"]["station_days"]} of those station-days had low visibility.</p>
 
     <h2>Definitions</h2>
     <dl class="eval-defs">
-      <dt>Event</dt><dd>The station reported visibility at or below 1,000 m at two consecutive 3-hourly steps.</dd>
+      <dt>Event</dt><dd>The station reported visibility at or below 1,000 m at two consecutive 3-hourly steps. Each step takes the
+        nearest report within 60 minutes.</dd>
       <dt>Hit</dt><dd>Vis gave a chance of 45% or more, and the event followed.</dd>
       <dt>False alarm</dt><dd>Vis gave a chance of 45% or more, and the event did not follow.</dd>
       <dt>Miss</dt><dd>The event followed a chance below 45%.</dd>
-      <dt>Station-day</dt><dd>One station on one UTC day. Several forecasts for it share one outcome, so this count shows
-        better than the number of forecasts how much evidence there is.</dd>
+      <dt>Station-day</dt><dd>One station on one UTC day. Several forecasts for it usually share one outcome, so this count shows
+        better than the number of forecasts how much evidence there is. A forecast made during the day covers only the hours
+        left, so its outcome can differ.</dd>
     </dl>
 
     <h2>Results</h2>
@@ -222,11 +237,14 @@ def page(res: dict) -> str:
         match. The hollow diamonds leave out {escape(build_site.station_name(w["station_left_out"]))}, which had {w["its_events"]} of the {s["events"]} events.</figcaption></figure>
     <ul>
       <li>Vis gave a chance of 45% or more in {res["warnings"]["forecasts"]} forecasts. {res["hits"]["forecasts"]} were hits and {res["false_alarms"]["forecasts"]} were false alarms.</li>
-      <li>It missed {res["misses"]["forecasts"]} of the {res["events"]["forecasts"]} forecasts that an event followed. In {res["misses_under_5_percent"]["forecasts"]} of them, on
-        {res["misses_under_5_percent"]["station_days"]} station-days, it had given less than 5%.</li>
+      <li>An event followed {res["events"]["forecasts"]} forecasts. In {res["misses"]["forecasts"]} of them the chance was below 45%, which makes them misses. In
+        {res["misses_under_5_percent"]["forecasts"]} of those, on {res["misses_under_5_percent"]["station_days"]} station-days, the chance was below 5%.</li>
       <li>The Brier skill score is {sgn(s["brier_skill_vs_sample_climatology"])}, where 0 matches a forecast that always gives the average rate
         ({pc(s["base_rate"])}). Its 95% interval runs from {rng(iv["skill_vs_sample_climatology"])}. The sample therefore cannot settle whether the
         forecast as a whole is worse than the average rate.</li>
+      <li>Against each station’s own average rate the score is {sgn(s["brier_skill_vs_station_base_rates"])}, with an interval from
+        {rng(iv["skill_vs_station_base_rates"])}. This reference is harder, because its rates come from the same sample. The
+        forecast did worse than it across the whole interval.</li>
       <li>The band from 95 to 100% did better. Low visibility followed {pc(ac["observed"])} of the time, in {ac["n"]} forecasts at
         {ac["stations"]} stations on {ac["station_days"]} station-days.</li>
     </ul>
@@ -239,11 +257,12 @@ def page(res: dict) -> str:
     <ul>
       <li><b>High chances were far too high.</b> At Vilnius, {by["Vilnius"]["hits"]} of the {by["Vilnius"]["warnings"]} forecasts of 45% or more were followed by low
         visibility. At Kaliningrad, {by["Kaliningrad Khrabrovo"]["hits"]} of {by["Kaliningrad Khrabrovo"]["warnings"]} were.</li>
-      <li><b>Some places were never forecast.</b> {build_site._and([x["station"] for x in never])} had low visibility on
+      <li><b>Some places were never forecast.</b> {build_site._and([x["station"] for x in never])} had an event on
         {sum(x["event_station_days"] for x in never)} station-days, and Vis never gave them a chance of 45% or more.</li>
-      <li><b>The probable cause is the model field.</b> GEFS works at about 25 km and carries no smoke, dust or pollution in its
-        visibility, so it cannot show valley fog or winter smog well. The <a href="{REPO}/blob/main/research/visibility-fog.md" rel="noopener">fog and haze study</a>
-        gives this as an explanation to test.</li>
+      <li><b>The causes are not proven.</b> A possible cause of the misses is the model’s visibility. GEFS works at about 25 km and
+        carries no smoke, dust or pollution there, so valley fog and winter smog can be absent from it. The false alarms at
+        Vilnius and Kaliningrad are not explained. The <a href="{REPO}/blob/main/research/visibility-fog.md" rel="noopener">fog and haze study</a>
+        gives these causes as explanations to test.</li>
     </ul>
 
     <h2>What changed</h2>
@@ -251,26 +270,32 @@ def page(res: dict) -> str:
       <li><b>A limit on the colour.</b> Since 6 December 2026 Vis shows visibility at most Yellow, whatever chance the model
         gives ({commit("0331341", "commit 0331341")}). The chances are still stored and scored, and this page scores them without the limit.</li>
       <li><b>A fog rule was tested and rejected.</b> It used dew point and wind from two models. With a dew-point gap of at most
-        1 °C and wind of at most 3 m/s, 93% of the days it flagged did not have low visibility (3,000 m or less) ({commit("6cd6fd7", "commit 6cd6fd7")}).</li>
-      <li><b>A haze term was tested and rejected.</b> It used forecasts of fine-particle pollution. For visibility of 3,000 m or less, skill rose from
-        −0.12 to +0.12 over 19 stations. Without Srinagar and Islamabad it did not improve, at −0.26 before and after
-        ({commit("43196e9", "commit 43196e9")}).</li>
+        1 °C and wind of at most 3 m/s, 54 of the 58 station-days it flagged did not have visibility of 3,000 m or less.
+        At 1,000 m it was wrong on 57 of 58 ({commit("6cd6fd7", "commit 6cd6fd7")}).</li>
+      <li><b>A haze term was tested and rejected.</b> It used model values of fine-particle pollution. For visibility of 3,000 m or less, its best setting
+        raised skill from −0.12 to +0.12 over 19 stations. Without Srinagar and Islamabad it did not improve, at −0.26 before and after.
+        At 1,000 m no setting helped. The pollution values were close to the time of the event, which is an easier test than a real
+        forecast ({commit("43196e9", "commit 43196e9")}).</li>
     </ul>
 
     <h2>Limits</h2>
     <ul>
       <li>The sample is {res["days"]} days of one season, with {res["events"]["station_days"]} event station-days at {s["points_with_events"]} stations.</li>
-      <li>Spells of fog last several days. The intervals redraw days one at a time, so the true intervals are wider.</li>
+      <li>Spells of fog last several days. The intervals redraw days one at a time, so the true intervals are probably wider.</li>
+      <li>The rule changed during the sample. Before 9 December a member’s two steps had to fall inside one UTC day. Skill was {sgn(old["skill"])} under
+        that rule ({old["forecasts"]:,} forecasts, with {old["hits"]} hits in {old["warnings"]} of 45% or more) and {sgn(new["skill"])} under the present one ({new["forecasts"]:,} forecasts, with
+        {new["hits"]} hits in {new["warnings"]}). The weather also differed, so this does not show that the change made the forecast better.</li>
       <li>Mandalay reports for part of the day only. A quiet day there cannot be settled and a foggy day can, so all {by["Mandalay"]["forecasts"]} of its
         settled forecasts are events, out of {by["Mandalay"]["forecasts_stored"]} stored.</li>
       <li>{res["points"] - res["stations"]} of the {res["points"]} points have no usable reports, so nothing is known about the forecast there.</li>
     </ul>
 
     <h2>Order of rule and result</h2>
-    <p>The 1,000 m limit is in the repository’s {commit("7c597e2", "first commit")}, dated 4 November 2026. The two-step rule is in a
-      {commit("0251cec", "commit dated 16 November")}. Both came before the first scored forecast, on 19 November. The scoring rule reached GitHub
+    <p>The 1,000 m limit is in the repository’s {commit("7c597e2", "first commit")}, dated 4 November 2026. The <a href="{REPO}/blob/main/doctrine/method.md" rel="noopener">method</a>
+      dates the two-step rule to 16 November. Both dates come before the first scored forecast, on 19 November. The scoring rule reached GitHub
       with the {commit("4a5a9b8", "first five days of scores")} on 24 November, so it was not published before those results. The limit at Yellow
-      followed the scores to 5 December. The definitions of hit, false alarm and miss were written for this page, after the results were known.</p>
+      followed the scores to 5 December. The {commit("69676c4", "change of 9 December")} let a member’s two steps cross 00 UTC, in the
+      forecast and in the scoring, and it also came after results were known. The definitions of hit, false alarm and miss were written for this page, after the results were known.</p>
 
     <h2>Reproduce the tables</h2>
     <p>Run <code>python tools/eval_visibility.py</code> in the <a href="{REPO}" rel="noopener">repository</a>. It needs Python and no other package. It reads the

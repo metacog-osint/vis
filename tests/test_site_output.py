@@ -278,6 +278,8 @@ class EvaluationPageTests(unittest.TestCase):
         self.assertEqual(sum(s["forecasts"] for s in r["by_station"]) + r["other_stations"]["forecasts"], n("resolved"))
         self.assertEqual(sum(s["events"] for s in r["by_station"]), n("events"))
         self.assertEqual(sum(s["hits"] for s in r["by_station"]), n("hits"))
+        self.assertEqual(sum(s["forecasts"] for s in r["by_rule"]), n("resolved"))
+        self.assertEqual(sum(s["hits"] for s in r["by_rule"]), n("hits"))
 
     def test_the_page_meets_the_sites_rules_and_is_linked(self):
         self.assertNotIn("style=", self.html)                     # the CSP allows no inline style or script
