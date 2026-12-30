@@ -1,7 +1,7 @@
 // View-time checks for site/locdetail.js, run by tests/test_vis.py when Node is installed:
 // the METAR's age and the TAF's validity come from the reader's clock, not from the build.
 import assert from "node:assert/strict";
-import { ageMin, ago, tafState, METAR_OLD_MIN, modelAxis, alignTo } from "../site/locdetail.js";
+import { ageMin, ago, tafState, METAR_OLD_MIN, modelAxis, alignTo, tonight, trendText, sunCard } from "../site/locdetail.js";
 
 const obs = "2026-11-26T21:50:00Z";
 const at = (s) => Date.parse(s);
@@ -35,5 +35,43 @@ assert.deepEqual(axis, ["2026-11-01T03:00Z", "2026-11-01T06:00Z", "2026-11-01T09
 assert.deepEqual(alignTo(axis, series.ecmwf_ifs025.temperature_2m, "p50"), [null, 5, 6]);
 assert.deepEqual(alignTo(axis, series.ncep_gefs025.temperature_2m, "p50"), [1, 2, null]);
 assert.deepEqual(alignTo(axis, undefined, "p50"), [null, null, null]);
+
+// Tonight is the night under way or the next one, by the reader's clock. Taipei: the first night ended at 21:31Z.
+const nights = [null, { day: "2026-12-29", nautical_dawn: "2026-12-29T21:31Z" },
+  { day: "2026-12-30", nautical_dawn: "2026-12-30T21:31Z" }];
+assert.equal(tonight(nights, at("2026-12-29T12:00:00Z")).day, "2026-12-29");
+assert.equal(tonight(nights, at("2026-12-29T22:07:00Z")).day, "2026-12-30");
+assert.equal(tonight(nights, at("2026-12-31T22:07:00Z")), null);
+// No nautical dawn (a white night or a polar night): the night ends at the next local solar noon.
+const white = [{ day: "a", nautical_dawn: null, local_noon_utc: "2026-06-21T10:00Z" },
+  { day: "b", nautical_dawn: null, local_noon_utc: "2026-06-22T10:00Z" }];
+assert.equal(tonight(white, at("2026-06-22T09:00:00Z")).day, "a");
+assert.equal(tonight(white, at("2026-06-22T11:00:00Z")).day, "b");
+// Kaliningrad in June has no nautical dawn: the night is over at civil dawn, 01:01Z, before the sunrise at 01:58Z.
+const june = [{ day: "2026-06-20", nautical_dawn: null, civil_dawn: "2026-06-21T01:01Z", sunset_dawn: "2026-06-21T01:58Z",
+  local_noon_utc: "2026-06-20T10:38Z" }, { day: "2026-06-21", nautical_dawn: null, sunset_dawn: "2026-06-22T01:58Z" }];
+assert.equal(tonight(june, at("2026-06-21T01:00:00Z")).day, "2026-06-20");
+assert.equal(tonight(june, at("2026-06-21T01:30:00Z")).day, "2026-06-21");
+// With no civil dawn either, it is over at sunrise.
+const bright = [{ ...june[0], civil_dawn: null }, june[1]];
+assert.equal(tonight(bright, at("2026-06-21T01:30:00Z")).day, "2026-06-20");
+assert.equal(tonight(bright, at("2026-06-21T09:53:00Z")).day, "2026-06-21");
+
+// The pop-up's sun and moon card: the night by the reader's clock, and words in place of zeros when there is none.
+const place = { today: { sun: { day: "2026-12-30" }, night: nights[2] }, night_before: nights[1],
+  ensemble_days: [{ night: nights[2] }] };
+assert.match(sunCard(place, at("2026-12-29T20:00:00Z")), /evening of 2026-12-29/);
+assert.match(sunCard(place, at("2026-12-29T22:07:00Z")), /evening of 2026-12-30/);
+const old = sunCard(place, at("2027-01-09T00:00:00Z"));
+assert.match(old, /no current night/);
+assert.ok(!/0% lit/.test(old));
+
+// The forecast models and the ERA5 records differ by degrees, so the trends name no broken record, even from an
+// older file that lists some.
+const trend = trendText({ past_7_days: { days: 7, tmean_c: 15.1, tmean_anomaly_c: -1.6, above_record_high: ["2026-12-23"],
+  below_record_low: ["2026-12-24"] } });
+assert.ok(!/record (high|low)/.test(trend), trend);
+assert.match(trend, /colder than normal/);
+assert.match(trend, /differ/);
 
 console.log("locdetail view-time checks: ok");

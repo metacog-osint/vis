@@ -16,13 +16,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "doctrine" / "kit" / "python"))
 sys.path.insert(0, str(ROOT / "tools"))
 from tic_doctrine import CONTRACT, __version__ as KIT_VERSION, confidence, contract, likelihood, registers, vocab  # noqa: E402
+import astro  # noqa: E402
 import verify  # noqa: E402  (the resolution rule states verify's own test)
 import gefs  # noqa: E402  (the ceiling source's limits)
 
@@ -365,8 +366,12 @@ def build_feed(forecast_doc: dict) -> dict:
         valid_until = period["event_end"]
         known = known_at(best_day, carry)
         resolve_dt = (datetime.strptime(peak_day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%dT12:00:00Z")
-        tonight = days_72h[0].get("night") or {}
-        sun0 = days_72h[0].get("sun") or {}
+        # The night under way at the point (unless it is nearly over, since this feed stands until the next build) or
+        # the next one, and the sun of the point's own date: the day rows are UTC days, and in East Asia the first
+        # row's night has ended by the evening build.
+        built = datetime.strptime(generated, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        tonight = astro.tonight(z, built, astro.NIGHT_LEFT_MIN_H) or {}
+        sun0 = astro.sun_on(z.get("days"), z["lat"], z["lon"], astro.local_date(z["lon"], built, z.get("tz")))
         dark_h = (tonight.get("dark_low_light_min") or 0) / 60.0
 
         # Amber or Red goes to COP as a warning only when two models supply the hazard and the point's grid cell was
@@ -481,10 +486,13 @@ def build_feed(forecast_doc: dict) -> dict:
                 "p90": best_hval["p90"],
                 "moon_lit": tonight.get("moon_lit"),
                 "dark_low_light_min": tonight.get("dark_low_light_min"),
-                # Sun and moon for the point's local solar day 0 (Vis's own computation, like the moon fields), the
-                # station elevation from the grid check, and where the full location detail lives (22 Nov 2026):
-                # data/locations/<id>.json, schema vis-location/1 (docs/location-data.md).
+                # The night starts on the evening of night_date; sunrise and sunset are for the point's own date at
+                # the build (sun_date). Both are Vis's own computation. Then the station elevation from the grid check,
+                # and where the full location detail lives: data/locations/<id>.json, schema vis-location/1
+                # (docs/location-data.md).
+                "night_date": tonight.get("day"),
                 "moon_phase": tonight.get("moon_phase"),
+                "sun_date": sun0.get("day"),
                 "sunrise": sun0.get("sunrise"),
                 "sunset": sun0.get("sunset"),
                 "day_length_min": sun0.get("day_length_min"),

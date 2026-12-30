@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -93,9 +93,10 @@ HAZARDS = [
     # smog that GEFS's visibility does not resolve (research/visibility-fog.md). Probabilities are still scored.
     {"id": "vis", "name": "Poor visibility (trial)", "var": "visibility", "agg": "min", "dir": "below", "min_steps": 2,
      "amber": 3000.0, "red": 1000.0, "unit": "m", "max_colour": "yellow", "trial": True,
-     "why": "Surface visibility < 3 km (amber) or < 1 km (red) on two consecutive 3-hourly steps (fog, mist, dust, "
-            "smoke); GEFS members. On trial, shown at most Yellow: checked against METARs it currently scores below "
-            "always forecasting the base rate (see Measured skill), and it misses much radiation fog and smog"},
+     "why": "Surface visibility at or below 3,000 m (amber) or 1,000 m (red) on two consecutive 3-hourly steps (fog, "
+            "mist, dust, smoke); GEFS members. On trial, shown at most Yellow: checked against METARs from 19 Nov to "
+            "5 Dec 2026 it scored below always forecasting the base rate at both limits and missed much radiation fog "
+            "and smog. Measured skill has the scores to date"},
     {"id": "rain", "name": "Heavy rain", "var": "precipitation", "agg": "sum", "dir": "above", "min_hours": 1,
      "amber": 25.0, "red": 60.0, "unit": "mm/24h",
      "why": "24-hour rainfall total; flash flooding, unpaved road softening and river-crossing degradation"},
@@ -514,6 +515,7 @@ def build_forecast_doc(zones, by_model, days=7, generated_at=None, runs=None, gr
             day_dt = datetime.strptime(d["day"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
             d["night"] = astro.night(z["lat"], z["lon"], day_dt)
             d["sun"] = astro.sun_day(z["lat"], z["lon"], day_dt)
+        first = datetime.strptime(z_days[0]["day"], "%Y-%m-%d").replace(tzinfo=timezone.utc) if z_days else None
         zone_id = z.get("zone_id", z["id"])
         out_zones.append({
             "id": z["id"], "zone_id": zone_id, "role": z.get("role", "reference"), "name": z["name"],
@@ -525,6 +527,8 @@ def build_forecast_doc(zones, by_model, days=7, generated_at=None, runs=None, gr
             "no_metar_since": z.get("no_metar_since"),
             "grid": (grids[i] if grids else None),
             "days": z_days,
+            # The night that began on the evening before the first day: in the Americas it can still be under way.
+            "night_before": astro.night(z["lat"], z["lon"], first - timedelta(days=1)) if first else None,
             # The part of the fourth UTC day inside 72 hours of the first scored hour (None when day 0 is whole).
             "window_end": window_end,
         })

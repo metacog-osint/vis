@@ -6,6 +6,7 @@ minutes, which is what an illumination table needs. Standard library only; all t
 """
 import math
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 D2R, R2D = math.pi / 180, 180 / math.pi
 OBLIQ = 23.4397 * D2R
@@ -169,6 +170,42 @@ def night(lat, lon, day):
     out["dark_min"] = dark
     out["dark_low_light_min"] = dark_low
     return out
+
+
+# A file stands until the next build, about 12 hours later, so a night with less than this left is passed over in it.
+NIGHT_LEFT_MIN_H = 3
+
+
+def night_end(n):
+    """When a night() is over: nautical dawn, else civil dawn or sunrise (nights when the sun stays above -12 deg),
+    else the next local solar noon (no sunrise, or no night at all)."""
+    at = lambda s: datetime.strptime(s, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)  # noqa: E731
+    dawn = n.get("nautical_dawn") or n.get("civil_dawn") or n.get("sunset_dawn")
+    return at(dawn) if dawn else at(n["local_noon_utc"]) + timedelta(days=1)
+
+
+def tonight(point, now, left_h=0):
+    """The night under way at `now`, or the next one, from a point's `night_before` and its day rows' nights; None when
+    every one has ended. With `left_h`, a night with less than that many hours left counts as ended. The rows are UTC days: in East Asia the first row's night is over before that UTC day is, and
+    in the Americas the night before it (`night_before`) can still be under way when that UTC day begins."""
+    nights = [point.get("night_before")] + [d.get("night") for d in point.get("days") or []]
+    return next((n for n in nights if n and night_end(n) > now + timedelta(hours=left_h)), None)
+
+
+def sun_on(days, lat, lon, date):
+    """sun_day() for a point's own date (YYYY-MM-DD): the row of that date, or worked out when the rows begin after it."""
+    return (next((d["sun"] for d in days or [] if d.get("day") == date and d.get("sun")), None)
+            or sun_day(lat, lon, datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc)))
+
+
+def local_date(lon, now, tz=None):
+    """The date at a place: by its IANA zone, or by local solar time when the zone is not known."""
+    if tz:
+        try:
+            return now.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d")
+        except (KeyError, ValueError, OSError):
+            pass
+    return (now + timedelta(hours=lon / 15.0)).strftime("%Y-%m-%d")
 
 
 def sun_day(lat, lon, day):

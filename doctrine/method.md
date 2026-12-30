@@ -186,6 +186,18 @@ scores have been reviewed.
 
 Sun and moon positions are computed deterministically from Meeus (*Astronomical Algorithms*): sunset/sunrise, civil ($-6^\circ$), nautical ($-12^\circ$) and astronomical ($-18^\circ$) twilight, moonrise, moonset, lunar illuminated fraction at local midnight, and **low-light dark minutes** (sun below $-12^\circ$ with the moon either below the horizon or under 25% illuminated).
 
+"Tonight" is the night under way at the point, or the next one once that night's nautical dawn has passed (civil dawn or
+sunrise on nights when the sun stays above $-12^\circ$, and the next local solar noon when there is no sunrise). The page
+picks it by the reader's clock. The feed and the location files stand until the next build, so they pass over a night with
+under three hours left. The day rows are UTC days, so `forecast.json` also keeps each
+point's `night_before`: in the Americas the night of the evening before can still be under way when the first UTC day
+begins, and in East Asia the first row's night has ended before that UTC day does. "Today" on a point's detail is the
+point's own date, for its temperatures and its sun alike.
+
+The point detail's daily temperatures come from Open-Meteo's best-match forecast models, and its normals and records from
+ERA5. On the same past days the two differed by up to 4.4 C on average at the points tested (14 to 23 December 2026), so
+the page names no broken record and says that part of an anomaly can be that difference.
+
 ## Verification (method `vis-verify/2`; `vis-verify/1`, 24 Nov 2026, had no thunderstorms)
 
 Every archived forecast (kept since 19 Nov 2026, nothing earlier was stored: in the public releases `vis-data-YYYY-MM`
