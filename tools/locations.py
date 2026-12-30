@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import astro  # noqa: E402
 import climate  # noqa: E402
 import fetch  # noqa: E402
 import metar  # noqa: E402
@@ -151,7 +152,9 @@ def daily_block(om, clim):
 
 
 def trends(rows, today):
-    """Past 7 days and next 7 against the 1991-2020 normals: mean-temperature anomaly and rain against normal."""
+    """Past 7 days and next 7 against the 1991-2020 normals: mean-temperature anomaly and rain against normal.
+    No day is called above or below a record: the daily values come from the best-match forecast models and the records
+    from ERA5, and at some points the two differ by several degrees on the same day."""
     out = {}
     for name, sel in (("past_7_days", lambda x: x < today), ("next_7_days", lambda x: x >= today)):
         idx = [i for i, x in enumerate(rows["date"]) if sel(x)][-7:] if name == "past_7_days" else \
@@ -163,19 +166,15 @@ def trends(rows, today):
         pr = [rows["precipitation_sum"][i] for i in idx if rows["precipitation_sum"][i] is not None]
         npr = [rows["normal_prcp_mm"][i] for i in idx if rows["normal_prcp_mm"][i] is not None]
         mt, mn = _mean(tm), _mean(nm)
-        hi_rec = [rows["date"][i] for i in idx if rows["temperature_2m_max"][i] is not None
-                  and rows["record_tmax_c"][i] is not None and rows["temperature_2m_max"][i] > rows["record_tmax_c"][i]]
-        lo_rec = [rows["date"][i] for i in idx if rows["temperature_2m_min"][i] is not None
-                  and rows["record_tmin_c"][i] is not None and rows["temperature_2m_min"][i] < rows["record_tmin_c"][i]]
         out[name] = {
             "days": len(idx), "from": rows["date"][idx[0]] if idx else None, "to": rows["date"][idx[-1]] if idx else None,
             "tmean_c": _round(mt, 1), "normal_tmean_c": _round(mn, 1),
             "tmean_anomaly_c": _round(mt - mn, 1) if mt is not None and mn is not None and len(tm) == len(nm) else None,
             "prcp_mm": _round(sum(pr), 1) if pr else None,
             "normal_prcp_mm": _round(sum(npr), 1) if npr and len(npr) == len(idx) else None,
-            "above_record_high": hi_rec, "below_record_low": lo_rec,
             "basis": "Open-Meteo best-match models: the past days are the models' own analysis and short-range "
-                     "forecasts, not observations",
+                     "forecasts, not observations. The normals are ERA5's, and the two datasets can differ by several "
+                     "degrees at some points, so part of an anomaly can be that difference",
         }
     return out
 
@@ -205,6 +204,7 @@ def build_point(z, om, metar_rep, taf, clim, now, errors, models=None, night=Non
         i = rows["date"].index(today_local)
         today = {k: rows[k][i] for k in rows}
     days = z.get("days") or []
+    sun = astro.sun_on(days, z["lat"], z["lon"], today_local or astro.local_date(z["lon"], now, z.get("tz"))) if days else None
     return {
         "schema": SCHEMA, "id": z["id"], "zone_id": z.get("zone_id"), "role": z.get("role"), "name": z["name"],
         "station": z.get("station"), "icao": z.get("icao"), "countries": z.get("countries", []),
@@ -232,7 +232,8 @@ def build_point(z, om, metar_rep, taf, clim, now, errors, models=None, night=Non
             "record_tmax_c": today.get("record_tmax_c"), "record_tmax_year": today.get("record_tmax_year"),
             "record_tmin_c": today.get("record_tmin_c"), "record_tmin_year": today.get("record_tmin_year"),
             "record_prcp_mm": today.get("record_prcp_mm"), "record_prcp_year": today.get("record_prcp_year"),
-            "sun": (days[0].get("sun") if days else None), "night": (days[0].get("night") if days else None),
+            # The sun of the point's own date, and the night under way there or the next one (each carries its `day`).
+            "sun": sun, "night": astro.tonight(z, now),
         },
         "ensemble_days": [{"day": d["day"], "colour": d["colour"], "hours": d.get("hours"),
                            "hazards": {k: {"colour": v["colour"], "p_amber": v["p_amber"], "p_red": v["p_red"],
@@ -329,7 +330,8 @@ def index_row(p):
         "today_tmax_c": t.get("tmax_c"), "today_tmin_c": t.get("tmin_c"),
         "normal_tmax_c": t.get("normal_tmax_c"), "normal_tmin_c": t.get("normal_tmin_c"),
         "record_tmax_c": t.get("record_tmax_c"), "record_tmin_c": t.get("record_tmin_c"),
-        "sunrise": sun.get("sunrise"), "sunset": sun.get("sunset"), "day_length_min": sun.get("day_length_min"),
+        "sun_date": sun.get("day"), "sunrise": sun.get("sunrise"), "sunset": sun.get("sunset"),
+        "day_length_min": sun.get("day_length_min"), "night_date": night.get("day"),
         "moon_phase": night.get("moon_phase"), "moon_lit": night.get("moon_lit"),
         "detail": f"data/locations/{p['id']}.json",
     }

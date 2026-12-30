@@ -1,7 +1,7 @@
 // View-time checks for site/locdetail.js, run by tests/test_vis.py when Node is installed:
 // the METAR's age and the TAF's validity come from the reader's clock, not from the build.
 import assert from "node:assert/strict";
-import { ageMin, ago, tafState, METAR_OLD_MIN, modelAxis, alignTo } from "../site/locdetail.js";
+import { ageMin, ago, tafState, METAR_OLD_MIN, modelAxis, alignTo, tonight, trendText } from "../site/locdetail.js";
 
 const obs = "2026-11-26T21:50:00Z";
 const at = (s) => Date.parse(s);
@@ -35,5 +35,25 @@ assert.deepEqual(axis, ["2026-11-01T03:00Z", "2026-11-01T06:00Z", "2026-11-01T09
 assert.deepEqual(alignTo(axis, series.ecmwf_ifs025.temperature_2m, "p50"), [null, 5, 6]);
 assert.deepEqual(alignTo(axis, series.ncep_gefs025.temperature_2m, "p50"), [1, 2, null]);
 assert.deepEqual(alignTo(axis, undefined, "p50"), [null, null, null]);
+
+// Tonight is the night under way or the next one, by the reader's clock. Taipei: the first night ended at 21:31Z.
+const nights = [null, { day: "2026-12-29", nautical_dawn: "2026-12-29T21:31Z" },
+  { day: "2026-12-30", nautical_dawn: "2026-12-30T21:31Z" }];
+assert.equal(tonight(nights, at("2026-12-29T12:00:00Z")).day, "2026-12-29");
+assert.equal(tonight(nights, at("2026-12-29T22:07:00Z")).day, "2026-12-30");
+assert.equal(tonight(nights, at("2026-12-31T22:07:00Z")), null);
+// No nautical dawn (a white night or a polar night): the night ends at the next local solar noon.
+const white = [{ day: "a", nautical_dawn: null, local_noon_utc: "2026-06-21T10:00Z" },
+  { day: "b", nautical_dawn: null, local_noon_utc: "2026-06-22T10:00Z" }];
+assert.equal(tonight(white, at("2026-06-22T09:00:00Z")).day, "a");
+assert.equal(tonight(white, at("2026-06-22T11:00:00Z")).day, "b");
+
+// The forecast models and the ERA5 records differ by degrees, so the trends name no broken record, even from an
+// older file that lists some.
+const trend = trendText({ past_7_days: { days: 7, tmean_c: 15.1, tmean_anomaly_c: -1.6, above_record_high: ["2026-12-23"],
+  below_record_low: ["2026-12-24"] } });
+assert.ok(!/record (high|low)/.test(trend), trend);
+assert.match(trend, /colder than normal/);
+assert.match(trend, /differ/);
 
 console.log("locdetail view-time checks: ok");

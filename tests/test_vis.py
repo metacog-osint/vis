@@ -4,7 +4,7 @@ import json
 import re
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -499,6 +499,34 @@ class VisTests(unittest.TestCase):
                        "Not an official forecast", 'id="vis-stale"', 'id="vis-asof"', 'data-current="vis"'):
             self.assertIn(needle, html)
         self.assertNotIn("in <b>Verdict</b>", html)  # scoring against METARs is not built yet
+
+    def test_tonight_is_never_a_night_that_has_ended(self):
+        points = forecast.expand_points(forecast.load_zones())
+        z = [next(p for p in points if p["icao"] == i) for i in ("RCTP", "UKBB")]
+        m = [_synthetic_model(hours=96) for _ in z]
+        for x in m:
+            x["hourly"]["time"] = [(datetime(2026, 12, 29) + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(96)]
+        doc = forecast.build_forecast_doc(z, {"ncep_gefs025": m, "ecmwf_ifs025": m}, days=3,
+                                          generated_at="2026-12-29T22:07:41Z")
+        taipei, kyiv = doc["zones"]
+        self.assertLess(taipei["days"][0]["night"]["nautical_dawn"], doc["generated_at"])   # that night is over
+        items = {f["properties"]["measures"]["icao"]: f["properties"] for f in feed_v2.build_feed(doc)["features"][1:]}
+        for icao, zone, i, day in (("RCTP", taipei, 1, "2026-12-30"), ("UKBB", kyiv, 0, "2026-12-29")):
+            got, night = items[icao]["measures"], zone["days"][i]["night"]
+            self.assertEqual((got["night_date"], got["dark_low_light_min"], got["moon_lit"]),
+                             (day, night["dark_low_light_min"], night["moon_lit"]), icao)
+            self.assertIn(f"tonight {night['dark_low_light_min'] / 60:.1f} h low-light dark", items[icao]["title"])
+            self.assertEqual((got["sun_date"], got["sunrise"]), ("2026-12-30", zone["days"][1]["sun"]["sunrise"]), icao)
+        self.assertAlmostEqual(items["RCTP"]["measures"]["dark_low_light_min"], 350, delta=5)
+        # The night before the first UTC day is kept, because it is still under way in the Americas as that day begins.
+        self.assertEqual(taipei["night_before"]["day"], "2026-12-28")
+
+    def test_the_visibility_note_matches_the_limits_and_makes_no_undated_score_claim(self):
+        h = next(h for h in forecast.HAZARDS if h["id"] == "vis")
+        self.assertNotIn("<", h["why"])                        # a value equal to the limit counts
+        self.assertTrue(forecast.hit(h["amber"], h["amber"], h["dir"]) and forecast.hit(h["red"], h["red"], h["dir"]))
+        self.assertIn("at or below 3,000 m (amber) or 1,000 m (red)", h["why"])
+        self.assertNotIn("currently", h["why"])                # the text is fixed and the scores move with each build
 
     def test_astro_night_returns_twilight_and_dark_minutes(self):
         n = astro.night(50.345, 30.895, datetime(2026, 11, 1, tzinfo=timezone.utc))
@@ -1807,7 +1835,8 @@ class LocationTests(unittest.TestCase):
         self.assertNotIn("age_min", m)
         self.assertEqual(p0["today"]["date"], "2026-11-22")
         self.assertIsNotNone(p0["today"]["normal_tmax_c"])
-        self.assertIn("2026-11-21", p0["trends"]["past_7_days"]["above_record_high"])
+        # The forecast models and the ERA5 records are two datasets, so no day is called above or below a record.
+        self.assertFalse([k for t in p0["trends"].values() for k in t if "record" in k])
         self.assertEqual(len(p0["hourly"]["time"]), 96)
         self.assertIsNone(p0["site"]["biome"])
         self.assertEqual(p0["errors"], [])
@@ -1837,6 +1866,32 @@ class LocationTests(unittest.TestCase):
             finally:
                 if con is not None:
                     con.close()   # an open handle stops Windows removing the folder
+
+    def test_today_carries_the_sun_of_its_own_date_and_the_night_under_way_or_next(self):
+        points = forecast.expand_points(forecast.load_zones())
+        now = datetime(2026, 12, 29, 22, 14, tzinfo=timezone.utc)
+        # Taipei is eight hours ahead of UTC, so it is already 30 December there and that night has yet to come.
+        # Kyiv is two hours ahead and still in the night that began on 29 December.
+        for icao, offset, sun_day, night_day in (("RCTP", 28800, "2026-12-30", "2026-12-30"),
+                                                 ("UKBB", 7200, "2026-12-30", "2026-12-29"),
+                                                 ("SVMI", -14400, "2026-12-29", "2026-12-29")):
+            z = next(dict(p) for p in points if p["icao"] == icao)
+            z["days"] = [{"day": d, "colour": "green", "sun": astro.sun_day(z["lat"], z["lon"], day),
+                          "night": astro.night(z["lat"], z["lon"], day)}
+                         for d, day in ((f"2026-12-{n}", datetime(2026, 12, n, tzinfo=timezone.utc)) for n in (29, 30))]
+            p = locations.build_point(z, {"utc_offset_seconds": offset}, None, None, None, now, [])
+            t = p["today"]
+            self.assertEqual((t["date"], t["sun"]["day"], t["night"]["day"]), (sun_day, sun_day, night_day), icao)
+            row = locations.index_row(p)
+            self.assertEqual((row["sun_date"], row["night_date"]), (sun_day, night_day), icao)
+        # Just after 00:00 UTC the point's date can be the one before the forecast's first day: it is worked out.
+        z = next(dict(p) for p in points if p["icao"] == "SVMI")
+        z["days"] = [{"day": "2026-12-30", "colour": "green", "sun": {"day": "2026-12-30"},
+                      "night": astro.night(z["lat"], z["lon"], datetime(2026, 12, 30, tzinfo=timezone.utc))}]
+        z["night_before"] = astro.night(z["lat"], z["lon"], datetime(2026, 12, 29, tzinfo=timezone.utc))
+        t = locations.build_point(z, {"utc_offset_seconds": -14400}, None, None, None,
+                                  datetime(2026, 12, 30, 1, 0, tzinfo=timezone.utc), [])["today"]
+        self.assertEqual((t["date"], t["sun"]["day"], t["night"]["day"]), ("2026-12-29",) * 3)
 
     def test_an_expired_taf_is_never_shown_and_a_current_one_carries_its_times(self):
         doc = self._doc()

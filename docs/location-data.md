@@ -66,8 +66,9 @@ now:    metar {raw, obs_time, type, temp_c, dewpoint_c, wind_dir_deg (degrees or
                wind_speed_10m, wind_direction_10m, wind_gusts_10m, pressure_msl, precipitation} | null
 today:  date (local), tmax_c, tmin_c, normal_tmax_c, normal_tmin_c, record_tmax_c, record_tmax_year,
         record_tmin_c, record_tmin_year, record_prcp_mm, record_prcp_year,
-        sun {day, sunrise, sunset, solar_noon, noon_altitude_deg, day_length_min, polar},
-        night {... the page's night fields, moon_phase, moon_waxing}
+        sun {day, sunrise, sunset, solar_noon, noon_altitude_deg, day_length_min, polar}  (`day` is `date`),
+        night {day, ... the page's night fields, moon_phase, moon_waxing}  (the night under way at the build or the
+        next one; it starts on the evening of `day`)
 ensemble_days[]: day, colour, hours, hazards {<hazard>: {colour, p_amber, p_red, median, p90}}, sun, night
 daily:  column arrays by local date: date[], weather_code[], temperature_2m_max[], temperature_2m_min[],
         precipitation_sum[], precipitation_probability_max[], wind_speed_10m_max[], wind_gusts_10m_max[],
@@ -87,8 +88,9 @@ night_lights: Blackout's night-light reading for the nearest watched city within
         product, read_at, page}. A measurement from NASA Black Marble, read by Blackout (BO-IND-15); Vis does not
         read Black Marble itself. Built by tools/nightlights.py from Blackout's data/snapshot.json.
 trends: past_7_days and next_7_days, each {days, from, to, tmean_c, normal_tmean_c, tmean_anomaly_c, prcp_mm,
-        normal_prcp_mm, above_record_high[], below_record_low[], basis}. The past days are the models' own
-        analysis, not observations.
+        normal_prcp_mm, basis}. The past days are the models' own analysis, not observations. The normals and
+        records are ERA5's, and at some points the two datasets differ by several degrees on the same day, so
+        tmean_anomaly_c can include that difference and a daily value past a record is not a new record.
 units:  {variable: unit}; wind in km/h from Open-Meteo, knots in the METAR as reported
 errors: [] or one line per source that failed this build ("climate: not built yet ...")
 sources: [{id, name, url, licence, attribution, disclaimer?}]; the ERA5 attribution carries the Copernicus notice
@@ -107,7 +109,9 @@ COP reads `feed.geojson` server-side and keeps every item's `measures`. Each poi
 | Measure | Meaning |
 |---|---|
 | `moon_phase` | the phase name tonight (beside the existing `moon_lit` and `dark_low_light_min`) |
-| `sunrise`, `sunset` | UTC, for the point's local day 0; `null` in polar day or night |
+| `night_date` | the evening on which that night starts: the night under way at the build, or the next one |
+| `sun_date` | the point's own date at the build, for the sunrise, sunset and day length |
+| `sunrise`, `sunset` | UTC, for `sun_date`; `null` in polar day or night |
 | `day_length_min` | minutes between them |
 | `station_elevation_m` | from the grid check |
 | `detail_url` | `data/locations/<id>.json` (this document's schema) |

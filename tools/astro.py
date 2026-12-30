@@ -6,6 +6,7 @@ minutes, which is what an illumination table needs. Standard library only; all t
 """
 import math
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 D2R, R2D = math.pi / 180, 180 / math.pi
 OBLIQ = 23.4397 * D2R
@@ -169,6 +170,40 @@ def night(lat, lon, day):
     out["dark_min"] = dark
     out["dark_low_light_min"] = dark_low
     return out
+
+
+def night_ended(n, now):
+    """True once the night's darkness is over: past nautical dawn, or past the next local solar noon when the sun does
+    not cross -12 deg that night."""
+    end = n.get("nautical_dawn")
+    if end:
+        return now >= datetime.strptime(end, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
+    noon = n.get("local_noon_utc")
+    return bool(noon) and now >= datetime.strptime(noon, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc) + timedelta(days=1)
+
+
+def tonight(point, now):
+    """The night under way at `now`, or the next one, from a point's `night_before` and its day rows' nights; None when
+    every one has ended. The rows are UTC days: in East Asia the first row's night is over before that UTC day is, and
+    in the Americas the night before it (`night_before`) can still be under way when that UTC day begins."""
+    nights = [point.get("night_before")] + [d.get("night") for d in point.get("days") or []]
+    return next((n for n in nights if n and not night_ended(n, now)), None)
+
+
+def sun_on(days, lat, lon, date):
+    """sun_day() for a point's own date (YYYY-MM-DD): the row of that date, or worked out when the rows begin after it."""
+    return (next((d["sun"] for d in days or [] if d.get("day") == date and d.get("sun")), None)
+            or sun_day(lat, lon, datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc)))
+
+
+def local_date(lon, now, tz=None):
+    """The date at a place: by its IANA zone, or by local solar time when the zone is not known."""
+    if tz:
+        try:
+            return now.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d")
+        except (KeyError, ValueError, OSError):
+            pass
+    return (now + timedelta(hours=lon / 15.0)).strftime("%Y-%m-%d")
 
 
 def sun_day(lat, lon, day):
