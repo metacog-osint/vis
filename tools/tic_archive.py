@@ -37,12 +37,14 @@ import hashlib
 import io
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import zlib
 from datetime import datetime, timezone
@@ -59,6 +61,16 @@ SCHEMA = "tic-archive-snapshot-1"
 PASSING = re.compile(r"HTTP 5\d\d|couldn't respond|something went wrong while executing|timeout|timed out|stream error"
                      r"|\bcancel|connection reset|unexpected EOF|TLS handshake", re.IGNORECASE)
 RETRY_WAITS = (5, 20)
+# Every program shares one account's hourly request limit. A call refused for it is tried again after the reset time
+# GitHub gives, if that is no further off than this many seconds from the process's first such wait. Asking for the
+# reset time (GET /rate_limit) does not count against the limit. A step after a deploy can allow a longer wait.
+LIMITED = re.compile(r"rate limit (?:already )?exceeded|secondary rate limit", re.IGNORECASE)
+# `gh release download` and `gh release upload` hide a refused lookup behind this message.
+MAYBE_LIMITED = re.compile(r"release not found", re.IGNORECASE)
+LIMIT_WAIT = 300
+LIMIT_WAIT_ENV = "TIC_ARCHIVE_RATE_WAIT"
+LIMIT_PAUSE = 60            # when GitHub gives no reset time (its secondary limits)
+LIMIT_SPREAD = (5, 30)      # added at random, so runs waiting for the same reset do not start together
 # Release tags are listed through GraphQL: a REST page of releases also carries every release's whole asset list,
 # and GitHub times out building it once releases hold hundreds of assets. `gh --paginate` follows $endCursor.
 TAGS_QUERY = ("query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){"
@@ -67,6 +79,12 @@ TAGS_QUERY = ("query($owner:String!,$name:String!,$endCursor:String){repository(
 
 class ArchiveError(RuntimeError):
     pass
+
+
+def limit_wait() -> float:
+    """The longest wait for the request limit, in seconds: TIC_ARCHIVE_RATE_WAIT, or LIMIT_WAIT."""
+    raw = os.environ.get(LIMIT_WAIT_ENV, "").strip()
+    return float(raw) if re.fullmatch(r"\d+", raw) else LIMIT_WAIT
 
 
 def log(msg: str) -> None:
@@ -139,13 +157,20 @@ def content_key(f: dict) -> str:
 # --- stores ----------------------------------------------------------------------------------------------------
 
 class GhStore:
-    """Release assets in a GitHub repo, through the gh CLI."""
+    """Release assets in a GitHub repo, through the gh CLI. A listing is kept for the life of the store and read again
+    after a write, so restoring many snapshots does not list the same releases for each one."""
 
-    def __init__(self, repo: str = REPO, runner=None, sleep=None):
+    def __init__(self, repo: str = REPO, runner=None, sleep=None, clock=None):
         self.repo = repo
         self.run = runner or self._run
         self.sleep = sleep or (lambda seconds: time.sleep(seconds))
+        self.clock = clock or time.time
         self._private = False
+        self._tags: list[str] | None = None
+        self._assets: dict[str, dict[str, int]] = {}
+        self._listing = threading.RLock()       # restores may run side by side: one of them lists, the others wait
+        self._limit_lock = threading.Lock()
+        self._limit_until: float | None = None  # set at the first wait for the request limit
 
     def check_private(self) -> None:
         """Raise ArchiveError unless GitHub reports the target repo as private. Asked once, before the first write:
@@ -166,36 +191,92 @@ class GhStore:
             # gh's stderr carries no secrets (it never echoes the token); trim it anyway, keeping the words read()
             # decides on if the trim would cut them off.
             msg = r.stderr.strip()
-            kept, m = msg[:400], PASSING.search(msg)
-            if m and not PASSING.search(kept):
-                kept += f" [{m.group(0)}]"
+            kept = msg[:400]
+            for known in (PASSING, LIMITED, MAYBE_LIMITED):
+                m = known.search(msg)
+                if m and not known.search(kept):
+                    kept += f" [{m.group(0)}]"
             raise ArchiveError(f"gh {args[0]} {args[1] if len(args) > 1 else ''} failed: {kept}")
         return r.stdout
 
     def read(self, args: list[str], before_retry=None) -> str:
         """A call that changes nothing on GitHub (a list, a lookup, a download), tried again when it fails the way
         GitHub does for a moment (PASSING): up to len(RETRY_WAITS) more times. Any other failure (not found, not
-        allowed), and the last passing one, is raised as it is. `before_retry` runs before each new try."""
-        for wait in (*RETRY_WAITS, None):
+        allowed), and the last passing one, is raised as it is. A call refused for the request limit is tried again
+        after the reset (wait_for_limit) and does not use up a try. `before_retry` runs before each new try."""
+        waits = list(RETRY_WAITS)
+        while True:
             try:
                 return self.run(args)
             except ArchiveError as e:
-                m = PASSING.search(str(e))
-                if wait is None or not m:
-                    raise
-                log(f"gh {args[0]}: GitHub failed for a moment ({m.group(0)}); trying again in {wait} s")
+                if not self.wait_for_limit(e):
+                    m = PASSING.search(str(e))
+                    if not waits or not m:
+                        raise
+                    wait = waits.pop(0)
+                    log(f"gh {args[0]}: GitHub failed for a moment ({m.group(0)}); trying again in {wait} s")
+                    self.sleep(wait)
                 if before_retry:
                     before_retry()
-                self.sleep(wait)
-        raise AssertionError("unreachable")
+
+    def limit_reset(self) -> float | None:
+        """When the used-up request limit resets (epoch seconds), or None if no limit is used up or GitHub does not
+        say. Both limits the tool spends are read: REST (core) and GraphQL."""
+        try:
+            out = self.run(["api", "rate_limit", "--jq",
+                            '.resources | (.core, .graphql) | "\\(.remaining) \\(.reset)"'])
+        except ArchiveError:
+            return None
+        rows = [line.split() for line in out.splitlines()]
+        return max((float(r[1]) for r in rows if len(r) == 2 and r[0] == "0" and r[1].isdigit()), default=None)
+
+    def wait_for_limit(self, e: ArchiveError) -> bool:
+        """If e is GitHub refusing a call for its request limit, wait for the reset and return True. Return False for
+        any other failure. Raise ArchiveError, without waiting, when the reset is too far off."""
+        named = LIMITED.search(str(e))
+        if not named and not MAYBE_LIMITED.search(str(e)):
+            return False
+        reset = self.limit_reset()
+        if not named and reset is None:
+            return False                        # the release really is not there
+        now, most = self.clock(), limit_wait()
+        wait = LIMIT_PAUSE if reset is None else max(reset - now, 0) + random.uniform(*LIMIT_SPREAD)
+        with self._limit_lock:
+            if self._limit_until is None:
+                self._limit_until = now + most
+            until = self._limit_until
+        if now + wait > until:
+            when = f"; it resets at {utc_stamp(datetime.fromtimestamp(reset, timezone.utc))}" if reset else ""
+            raise ArchiveError(f"GitHub's request limit is used up{when}, past the {most:.0f} s this run may wait "
+                               f"({LIMIT_WAIT_ENV}): {e}") from e
+        log(f"GitHub's request limit is used up; trying again in {wait:.0f} s")
+        self.sleep(wait)
+        return True
 
     def tags(self, prefix: str) -> list[str]:
+        with self._listing:
+            if self._tags is None:
+                self._tags = self._read_tags()
+            return sorted(t for t in self._tags if t.startswith(prefix))
+
+    def _read_tags(self) -> list[str]:
         owner, _, name = self.repo.partition("/")
         out = self.read(["api", "graphql", "--paginate", "-f", f"owner={owner}", "-f", f"name={name}",
                          "-f", f"query={TAGS_QUERY}", "--jq", ".data.repository.releases.nodes[].tagName"])
-        return sorted(t for t in out.split() if t.startswith(prefix))
+        return out.split()
 
     def assets(self, tag: str) -> dict[str, int]:
+        with self._listing:
+            if tag not in self._assets:
+                self._assets[tag] = self._read_assets(tag)
+            return dict(self._assets[tag])
+
+    def _forget(self, tag: str) -> None:
+        with self._listing:
+            self._tags = None
+            self._assets.pop(tag, None)
+
+    def _read_assets(self, tag: str) -> dict[str, int]:
         rid = self.read(["api", f"repos/{self.repo}/releases/tags/{tag}", "--jq", ".id"]).strip()
         out = self.read(["api", "--paginate", f"repos/{self.repo}/releases/{rid}/assets?per_page=100",
                          "--jq", '.[] | "\\(.size) \\(.name)"'])
@@ -208,7 +289,9 @@ class GhStore:
 
     def create(self, tag: str) -> None:
         self.check_private()
-        for wait in (*RETRY_WAITS, None):
+        waits = list(RETRY_WAITS)
+        while True:
+            self._forget(tag)
             try:
                 self.run(["release", "create", tag, "-R", self.repo, "--title", tag, "--latest=false", "--notes",
                           "TIC private archive (tools/tic_archive.py). Licence-restricted: never redistribute."])
@@ -216,16 +299,25 @@ class GhStore:
             except ArchiveError as e:
                 # Two runs may race to create the same month's release, and a failed reply may hide a release that
                 # was made: if it exists now, carry on. Otherwise a passing failure is tried again.
+                waited = self.wait_for_limit(e)
                 if tag in self.tags(tag):
                     return
-                if wait is None or not PASSING.search(str(e)):
+                if waited:
+                    continue
+                if not waits or not PASSING.search(str(e)):
                     raise
+                wait = waits.pop(0)
                 log(f"gh release create: GitHub failed for a moment; trying again in {wait} s")
                 self.sleep(wait)
 
     def upload(self, tag: str, paths: list[Path]) -> None:
         self.check_private()
-        self.run(["release", "upload", tag, "-R", self.repo, *[str(p) for p in paths]])
+        self._forget(tag)
+        try:
+            self.run(["release", "upload", tag, "-R", self.repo, *[str(p) for p in paths]])
+        except ArchiveError as e:
+            self.wait_for_limit(e)      # never repeated here: Archive._upload_checked finds what is still missing
+            raise
 
     def download(self, tag: str, name: str, dest_dir: Path) -> Path:
         got = Path(dest_dir) / name
