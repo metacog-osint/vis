@@ -1,5 +1,5 @@
 import { likelihoodLabel } from "./vendor/tic-doctrine.js";
-import { setup as setupDetail } from "./locdetail.js";
+import { setup as setupDetail, tonight } from "./locdetail.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -62,7 +62,8 @@ function dayCell(d, hz) {
     const lim = hz[k] ? ` ${limit(hz[k])(level)}` : "";
     const term = likelihoodLabel(Math.max(0.01, Math.min(0.99, p || 0.01)));
     const sev = level === "red" && v.colour !== "red" ? ' <span class="small" title="This colour comes from the chance of the severe (red) threshold. Yellow starts at 5%, Amber at 20%, Red at 45%.">(severe threshold)</span>' : "";
-    return `<div class="driver-line"><b>${esc(hz[k]?.name || k)}${esc(lim)}</b>: ${esc(term)} · <span class="mono">${Math.round(p * 100)}%</span>${sev}</div>`;
+    const trial = v.capped_from && k === "tstorm" ? ` <span class="small" title="This hazard is on trial and shown at most ${esc(v.colour)}; without the cap this cell would be ${esc(v.capped_from)}.">(on trial: ${esc(v.capped_from)} without the cap)</span>` : "";
+    return `<div class="driver-line"><b>${esc(hz[k]?.name || k)}${esc(lim)}</b>: ${esc(term)} · <span class="mono">${Math.round(p * 100)}%</span>${sev}${trial}</div>`;
   });
   if (d.short) return '<td class="day-cell col-none"><div class="day-head">TOO SHORT</div><div class="driver-line">Too little of this UTC day was left at the build to judge a hazard</div></td>';
   if (d.colour === "none") return '<td class="day-cell col-none"><div class="day-head">NO DATA</div><div class="driver-line">No model sent values for this day</div></td>';
@@ -72,6 +73,7 @@ function dayCell(d, hz) {
 }
 
 function nightCell(n, tz) {
+  if (!n) return '<td class="night-cell"><div>No current night in this forecast</div></td>';
   const lowH = Math.floor((n.dark_low_light_min || 0) / 60);
   const lowM = (n.dark_low_light_min || 0) % 60;
   return `<td class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · low-light dark <span class="mono">${lowH}h ${lowM}m</span></div>
@@ -152,8 +154,9 @@ function rowHead(z) {
 
 function limit(h) {                               // "≥ 65 km/h", "≤ 3000 m", "≤ 0 C with ≥ 1 mm/h"
   const op = (dir) => (dir === "above" ? "≥ " : "≤ ");
+  const [u1, u2] = String(h.unit || "").split(" + ");   // a joint hazard's unit: "C + mm/h", "J/kg + mm/h"
   return (level) => (h.with
-    ? `${op(h.dir)}${+h[level]} C with ${op(h.with.dir)}${+h.with[level]} mm/h`
+    ? `${h.var === "cape" ? "CAPE " : ""}${op(h.dir)}${+h[level]} ${u1 || "C"} with ${op(h.with.dir)}${+h.with[level]} ${u2 || "mm/h"}`
     : `${op(h.dir)}${+h[level]} ${h.unit}`);
 }
 
@@ -201,7 +204,7 @@ async function init() {
     .map((z) => `<tr id="zone-${esc(z.id)}" class="${z.role === "alternate" ? "alt-row" : "ref-row"}">
         ${rowHead(z)}
         ${(z.days || []).map((d) => dayCell(d, hz)).join("")}
-        ${nightCell(z.days?.[0]?.night || {}, z.tz)}
+        ${nightCell(tonight([z.night_before, ...(z.days || []).map((d) => d.night)]), z.tz)}
       </tr>`)
     .join("");
 
