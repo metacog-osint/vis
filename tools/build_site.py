@@ -1126,9 +1126,9 @@ def skill_result_html(doc: dict) -> str:
             text += (f' When Vis gave a chance of 80 to 95%, low visibility followed {b["observed"]:.0%} of the time, in '
                      f'{_plural(b["n"], "forecast")} at {_plural(b["stations"], "station")} on '
                      f'{_plural(b["station_days"], "station-day")}.')
-        text += (' Vis shows visibility at most Yellow. <a href="https://github.com/metacog-osint/vis/blob/main/'
-                 'research/visibility-fog.md" rel="noopener">Why the forecast misses fog and haze, and the two repairs '
-                 'that were tested</a>.')
+        text += (' Vis shows visibility at most Yellow. The <a href="visibility-evaluation.html">evaluation page</a> gives the '
+                 'counts by station, the misses and the two repairs that were tested. The <a href="https://github.com/'
+                 'metacog-osint/vis/blob/main/research/visibility-fog.md" rel="noopener">fog and haze study</a> has the working.')
         items.append(text)
     cig = allrows.get(("ceiling", "amber")) or {}
     if cig.get("readable") and cig.get("brier_skill_vs_sample_climatology") is not None:

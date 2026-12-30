@@ -250,7 +250,8 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   and the same scores without the station that had the most observed events (`without_top_station`). Days are redrawn one
   at a time, so spells of similar weather make the true interval wider than the one given. From 19 Nov to 29 Dec
   2026 the skill for visibility at or below 1,000 m was -0.11, with an interval from -0.75 to +0.18. The low ceiling
-  scored +0.61 (+0.55 to +0.67), and +0.31 without Vilnius, which had 472 of the 881 events.
+  scored +0.61 (+0.55 to +0.67), and +0.31 without Vilnius, which had 472 of the 881 events. The page
+  `site/visibility-evaluation.html` evaluates the 1,000 m forecast on that fixed sample (`tools/eval_visibility.py`).
 - **First read (24 Nov 2026, 19 to 23 Nov):** 5,929 forecasts resolved. No wind, heat or cold event was observed. Poor
   visibility (3 km) was observed 39 times, all at Srinagar (VISR), on days the forecast gave almost no chance, while
   none of the 20 forecasts at "Likely" or above verified. That is one station and one week, too small to read, but

@@ -376,11 +376,18 @@ def resolve(forecast_dir, obs_base, verify_dir, now=None):
 def joined(verify_dir):
     """Rows of (forecast, point, day, hazard, level, p, outcome) built from the two stores."""
     vdir = Path(verify_dir)
-    obs = {_key(r): r for r in load_jsonl(vdir / "observed.jsonl")}
+    return join_rows(load_jsonl(vdir / "observed.jsonl"), load_jsonl(vdir / "pairs.jsonl"))
+
+
+def join_rows(observed, pairs, hazards=None):
+    """`joined` for lines already read, for every hazard or only the ones named."""
+    obs = {_key(r): r for r in observed}
     rows = []
-    for pr in load_jsonl(vdir / "pairs.jsonl"):
+    for pr in pairs:
         o = obs.get(_key(pr))
         for hid, vals in pr["p"].items():
+            if hazards and hid not in hazards:
+                continue
             for lvl, p in (("amber", vals[0]), ("red", vals[1])):
                 ob = ((o or {}).get("obs") or {}).get(hid, {}).get(lvl) or {}
                 rows.append({"forecast": pr["forecast"], "run": pr.get("run"), "generated_at": pr["generated_at"],
@@ -389,7 +396,7 @@ def joined(verify_dir):
                              "why": ob.get("why") if o else "no observation line",
                              "threshold": ob.get("threshold"), "criterion": ob.get("criterion"),
                              "unit": UNITS.get(hid),
-                             "ceiling_method": pr.get("ceiling_method")})
+                             "ceiling_method": pr.get("ceiling_method"), "carry": bool(pr.get("carry"))})
     return rows
 
 
@@ -513,14 +520,19 @@ def _cell(rows):
     return out
 
 
-def score(rows, now=None):
-    now = now or datetime.now(timezone.utc)
+def one_per_run(rows):
+    """The latest build's row for each model run, point, day, hazard and level."""
     latest = {}
     for r in rows:
         k = (r.get("run") or r["forecast"], r["zone"], r["day"], r["hazard"], r["level"])
         if k not in latest or r["generated_at"] > latest[k]["generated_at"]:
             latest[k] = r
-    use = list(latest.values())
+    return list(latest.values())
+
+
+def score(rows, now=None):
+    now = now or datetime.now(timezone.utc)
+    use = one_per_run(rows)
     old_ceiling = [r for r in use if r["hazard"] == "ceiling" and r.get("ceiling_method") != CEILING_METHOD]
     use = [r for r in use if not (r["hazard"] == "ceiling" and r.get("ceiling_method") != CEILING_METHOD)]
     ok = [r for r in use if r["outcome"] in (0, 1) and isinstance(r.get("p"), (int, float))]
