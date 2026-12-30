@@ -714,6 +714,7 @@ function dayCell(d, hz) {
 }
 
 function nightCell(n, tz) {
+  if (!n) return '<td class="night-cell"><div>No current night in this forecast</div></td>';
   const lowH = Math.floor((n.dark_low_light_min || 0) / 60);
   const lowM = (n.dark_low_light_min || 0) % 60;
   return `<td class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · low-light dark <span class="mono">${lowH}h ${lowM}m</span></div>
@@ -844,7 +845,7 @@ async function init() {
     .map((z) => `<tr id="zone-${esc(z.id)}" class="${z.role === "alternate" ? "alt-row" : "ref-row"}">
         ${rowHead(z)}
         ${(z.days || []).map((d) => dayCell(d, hz)).join("")}
-        ${nightCell(tonight([z.night_before, ...(z.days || []).map((d) => d.night)]) || {}, z.tz)}
+        ${nightCell(tonight([z.night_before, ...(z.days || []).map((d) => d.night)]), z.tz)}
       </tr>`)
     .join("");
 

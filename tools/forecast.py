@@ -95,8 +95,8 @@ HAZARDS = [
      "amber": 3000.0, "red": 1000.0, "unit": "m", "max_colour": "yellow", "trial": True,
      "why": "Surface visibility at or below 3,000 m (amber) or 1,000 m (red) on two consecutive 3-hourly steps (fog, "
             "mist, dust, smoke); GEFS members. On trial, shown at most Yellow: checked against METARs from 19 Nov to "
-            "5 Dec 2026 it scored below always forecasting the base rate at both limits, and it misses much radiation "
-            "fog and smog. Measured skill has the scores to date"},
+            "5 Dec 2026 it scored below always forecasting the base rate at both limits and missed much radiation fog "
+            "and smog. Measured skill has the scores to date"},
     {"id": "rain", "name": "Heavy rain", "var": "precipitation", "agg": "sum", "dir": "above", "min_hours": 1,
      "amber": 25.0, "red": 60.0, "unit": "mm/24h",
      "why": "24-hour rainfall total; flash flooding, unpaved road softening and river-crossing degradation"},

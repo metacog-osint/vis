@@ -366,10 +366,11 @@ def build_feed(forecast_doc: dict) -> dict:
         valid_until = period["event_end"]
         known = known_at(best_day, carry)
         resolve_dt = (datetime.strptime(peak_day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%dT12:00:00Z")
-        # The night under way at the point or the next one, and the sun of the point's own date: the day rows are UTC
-        # days, and in East Asia the first row's night has ended by the evening build.
+        # The night under way at the point (unless it is nearly over, since this feed stands until the next build) or
+        # the next one, and the sun of the point's own date: the day rows are UTC days, and in East Asia the first
+        # row's night has ended by the evening build.
         built = datetime.strptime(generated, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        tonight = astro.tonight(z, built) or {}
+        tonight = astro.tonight(z, built, astro.NIGHT_LEFT_MIN_H) or {}
         sun0 = astro.sun_on(z.get("days"), z["lat"], z["lon"], astro.local_date(z["lon"], built, z.get("tz")))
         dark_h = (tonight.get("dark_low_light_min") or 0) / 60.0
 

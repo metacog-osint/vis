@@ -233,13 +233,14 @@ def build_point(z, om, metar_rep, taf, clim, now, errors, models=None, night=Non
             "record_tmin_c": today.get("record_tmin_c"), "record_tmin_year": today.get("record_tmin_year"),
             "record_prcp_mm": today.get("record_prcp_mm"), "record_prcp_year": today.get("record_prcp_year"),
             # The sun of the point's own date, and the night under way there or the next one (each carries its `day`).
-            "sun": sun, "night": astro.tonight(z, now),
+            "sun": sun, "night": astro.tonight(z, now, astro.NIGHT_LEFT_MIN_H),
         },
         "ensemble_days": [{"day": d["day"], "colour": d["colour"], "hours": d.get("hours"),
                            "hazards": {k: {"colour": v["colour"], "p_amber": v["p_amber"], "p_red": v["p_red"],
                                            "median": v.get("median"), "p90": v.get("p90")}
                                        for k, v in (d.get("hazards") or {}).items()},
                            "sun": d.get("sun"), "night": d.get("night")} for d in days],
+        "night_before": z.get("night_before"),   # so the page can pick tonight by the reader's own clock
         "daily": rows,
         "hourly": hourly_block(om),
         # Each ensemble model's spread, kept apart (tools/forecast.py build_models_doc; null when not built).

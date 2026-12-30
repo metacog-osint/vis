@@ -62,9 +62,13 @@ export function tafState(taf, nowMs = Date.now()) {
   return Number.isFinite(end) && end > nowMs ? "current" : "ended";
 }
 // The night under way or the next one, from a point's nights in order; null when every one has ended. A night ends at
-// nautical dawn, or at the next local solar noon when the sun does not cross 12° below the horizon.
+// nautical dawn; when the sun stays above 12° below the horizon, at civil dawn or sunrise; and with no sunrise, at the
+// next local solar noon. The same rule as night_end() in tools/astro.py.
 export function tonight(nights, nowMs = Date.now()) {
-  const end = (n) => (n.nautical_dawn ? Date.parse(iso(n.nautical_dawn)) : Date.parse(iso(n.local_noon_utc) || "") + 86400000);
+  const end = (n) => {
+    const dawn = n.nautical_dawn || n.civil_dawn || n.sunset_dawn;
+    return dawn ? Date.parse(iso(dawn)) : Date.parse(iso(n.local_noon_utc) || "") + 86400000;
+  };
   return (nights || []).find((n) => n && !(end(n) <= nowMs)) || null;
 }
 // The point's own clock (an IANA zone), zone named, on the viewer's 12- or 24-hour setting; null when unknown.
@@ -328,21 +332,21 @@ function todayCard(doc) {
     <dl class="loc-dl"><dt>Normal</dt><dd>${deg(t.normal_tmax_c)}${signed(dHi)} / ${deg(t.normal_tmin_c)}${signed(dLo)}</dd>
     <dt>Record high</dt><dd>${recHi}</dd><dt>Record low</dt><dd>${recLo}</dd>
     <dt>Wettest</dt><dd>${t.record_prcp_mm == null ? "–" : `${num(t.record_prcp_mm, 1)} mm (${esc(t.record_prcp_year)})`}</dd></dl>
-    <p class="small">${t.normal_tmax_c == null ? "Climatology for this point is still being built." : `Normals ${esc(doc.site?.normals_period)}, records ${esc(doc.site?.records_period)}, both from the ERA5 reanalysis grid cell, not the station's own record. Today's values come from other models, which can differ from ERA5 by several degrees, so a value past a record here is not a new record.`}</p></div>`;
+    <p class="small">${t.normal_tmax_c == null ? "Climatology for this point is still being built." : `Normals ${esc(doc.site?.normals_period)}, records ${esc(doc.site?.records_period)}, both from the ERA5 reanalysis grid cell, not the station's own record. Today's values come from other models, which can differ from ERA5 by several degrees, so a value past a record here does not show a new record.`}</p></div>`;
 }
 
-function sunCard(doc) {
+export function sunCard(doc, nowMs = Date.now()) {
   const s = doc.today?.sun || {};
-  const n = tonight([doc.today?.night, ...(doc.ensemble_days || []).map((d) => d.night)]) || {};
+  const n = tonight([doc.night_before, ...(doc.ensemble_days || []).map((d) => d.night)], nowMs);
   const rise = s.polar === "polar_night" ? "no sunrise (polar night)" : s.polar === "midnight_sun" ? "sun up all day" : null;
   return `<div class="loc-card"><h3>Sun and moon ${s.day ? `<span class="small">${esc(s.day)} local</span>` : ""}</h3>
     <dl class="loc-dl">${rise ? `<dt>Sun</dt><dd>${esc(rise)}</dd>` : `<dt>Sunrise</dt><dd>${pair(s.sunrise)}</dd><dt>Sunset</dt><dd>${pair(s.sunset)}</dd>`}
     <dt>Day length</dt><dd>${hm(s.day_length_min)}</dd><dt>Solar noon</dt><dd>${pair(s.solar_noon)} (sun ${num(s.noon_altitude_deg, 0)}° up)</dd>
-    ${n.day ? `<dt>Night</dt><dd>from the evening of ${esc(n.day)}</dd>` : ""}
+    ${n ? `<dt>Night</dt><dd>from the evening of ${esc(n.day)}</dd>
     <dt>Civil dusk</dt><dd>${pair(n.civil_dusk)}</dd><dt>Civil dawn</dt><dd>${pair(n.civil_dawn)}</dd>
     <dt>Moon</dt><dd>${esc(n.moon_phase || "–")}, ${num((n.moon_lit || 0) * 100)}% lit</dd>
     <dt>Moonrise</dt><dd>${(n.moonrise || []).map(pair).join(", ") || "–"}</dd><dt>Moonset</dt><dd>${(n.moonset || []).map(pair).join(", ") || "–"}</dd>
-    <dt>Low-light dark</dt><dd>${hm(n.dark_low_light_min)}</dd></dl></div>`;
+    <dt>Low-light dark</dt><dd>${hm(n.dark_low_light_min)}</dd>` : "<dt>Night</dt><dd>no current night in this forecast</dd>"}</dl></div>`;
 }
 
 function nightCard(doc) {
@@ -444,7 +448,7 @@ export function trendText(tr) {
     return `<li><b>${name}:</b> ${t}${r}.</li>`;
   };
   return `<ul class="thresh-list">${line("Past 7 days", tr.past_7_days)}${line("Next 7 days", tr.next_7_days)}</ul>
-    <p class="small">The past days are the models' own analysis, not station observations. The normals come from another dataset, the ERA5 reanalysis. At some points the two differ by several degrees, so part of a warm or cold figure can be that difference.</p>`;
+    <p class="small">The past days are the models' own analysis, not station observations. The normals and records come from another dataset, the ERA5 reanalysis grid cell. At some points the two differ by several degrees, so part of a warm or cold figure can be that difference.</p>`;
 }
 
 function dailyTable(doc) {

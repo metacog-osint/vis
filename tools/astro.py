@@ -172,22 +172,24 @@ def night(lat, lon, day):
     return out
 
 
-def night_ended(n, now):
-    """True once the night's darkness is over: past nautical dawn, or past the next local solar noon when the sun does
-    not cross -12 deg that night."""
-    end = n.get("nautical_dawn")
-    if end:
-        return now >= datetime.strptime(end, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
-    noon = n.get("local_noon_utc")
-    return bool(noon) and now >= datetime.strptime(noon, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc) + timedelta(days=1)
+# A file stands until the next build, about 12 hours later, so a night with less than this left is passed over in it.
+NIGHT_LEFT_MIN_H = 3
 
 
-def tonight(point, now):
+def night_end(n):
+    """When a night() is over: nautical dawn, else civil dawn or sunrise (nights when the sun stays above -12 deg),
+    else the next local solar noon (no sunrise, or no night at all)."""
+    at = lambda s: datetime.strptime(s, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)  # noqa: E731
+    dawn = n.get("nautical_dawn") or n.get("civil_dawn") or n.get("sunset_dawn")
+    return at(dawn) if dawn else at(n["local_noon_utc"]) + timedelta(days=1)
+
+
+def tonight(point, now, left_h=0):
     """The night under way at `now`, or the next one, from a point's `night_before` and its day rows' nights; None when
-    every one has ended. The rows are UTC days: in East Asia the first row's night is over before that UTC day is, and
+    every one has ended. With `left_h`, a night with less than that many hours left counts as ended. The rows are UTC days: in East Asia the first row's night is over before that UTC day is, and
     in the Americas the night before it (`night_before`) can still be under way when that UTC day begins."""
     nights = [point.get("night_before")] + [d.get("night") for d in point.get("days") or []]
-    return next((n for n in nights if n and not night_ended(n, now)), None)
+    return next((n for n in nights if n and night_end(n) > now + timedelta(hours=left_h)), None)
 
 
 def sun_on(days, lat, lon, date):

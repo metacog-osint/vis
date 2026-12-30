@@ -518,8 +518,27 @@ class VisTests(unittest.TestCase):
             self.assertIn(f"tonight {night['dark_low_light_min'] / 60:.1f} h low-light dark", items[icao]["title"])
             self.assertEqual((got["sun_date"], got["sunrise"]), ("2026-12-30", zone["days"][1]["sun"]["sunrise"]), icao)
         self.assertAlmostEqual(items["RCTP"]["measures"]["dark_low_light_min"], 350, delta=5)
+        # A feed stands for about 12 hours. The morning build runs minutes before nautical dawn in Caracas, so it names
+        # the coming night; two hours after midnight there, the night under way.
+        caracas = [next(p for p in points if p["icao"] == "SVMI")]
+        for built, want in (("2026-12-29T09:53:11Z", "2026-12-29"), ("2026-12-29T06:00:00Z", "2026-12-28")):
+            d = forecast.build_forecast_doc(caracas, {"ncep_gefs025": m[:1], "ecmwf_ifs025": m[:1]}, days=3, generated_at=built)
+            got = feed_v2.build_feed(d)["features"][1]["properties"]["measures"]
+            self.assertEqual(got["night_date"], want, built)
         # The night before the first UTC day is kept, because it is still under way in the Americas as that day begins.
         self.assertEqual(taipei["night_before"]["day"], "2026-12-28")
+
+    def test_a_night_without_nautical_dawn_ends_in_the_morning(self):
+        z = next(p for p in forecast.expand_points(forecast.load_zones()) if p["icao"] == "UMKK")
+        rows = [{"night": astro.night(z["lat"], z["lon"], datetime(2026, 6, d, tzinfo=timezone.utc))} for d in (20, 21)]
+        self.assertIsNone(rows[0]["night"]["nautical_dawn"])
+        for hour, want in ((0, "2026-06-20"), (9, "2026-06-21")):
+            self.assertEqual(astro.tonight({"days": rows}, datetime(2026, 6, 21, hour, tzinfo=timezone.utc))["day"], want)
+
+    def test_the_table_picks_tonight_by_the_readers_clock(self):
+        src = (ROOT / "tools" / "build_site.py").read_text(encoding="utf-8")
+        self.assertIn("nightCell(tonight([z.night_before, ...(z.days || []).map((d) => d.night)]), z.tz)", src)
+        self.assertNotIn("days?.[0]?.night", src)
 
     def test_the_visibility_note_matches_the_limits_and_makes_no_undated_score_claim(self):
         h = next(h for h in forecast.HAZARDS if h["id"] == "vis")
