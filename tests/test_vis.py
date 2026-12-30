@@ -532,13 +532,26 @@ class VisTests(unittest.TestCase):
         z = next(p for p in forecast.expand_points(forecast.load_zones()) if p["icao"] == "UMKK")
         rows = [{"night": astro.night(z["lat"], z["lon"], datetime(2026, 6, d, tzinfo=timezone.utc))} for d in (20, 21)]
         self.assertIsNone(rows[0]["night"]["nautical_dawn"])
-        for hour, want in ((0, "2026-06-20"), (9, "2026-06-21")):
-            self.assertEqual(astro.tonight({"days": rows}, datetime(2026, 6, 21, hour, tzinfo=timezone.utc))["day"], want)
+        for hour, minute, want in ((0, 30, "2026-06-20"), (1, 30, "2026-06-21")):   # civil dawn is 01:01 UTC
+            now = datetime(2026, 6, 21, hour, minute, tzinfo=timezone.utc)
+            self.assertEqual(astro.tonight({"days": rows}, now)["day"], want)
 
     def test_the_table_picks_tonight_by_the_readers_clock(self):
         src = (ROOT / "tools" / "build_site.py").read_text(encoding="utf-8")
         self.assertIn("nightCell(tonight([z.night_before, ...(z.days || []).map((d) => d.night)]), z.tz)", src)
         self.assertNotIn("days?.[0]?.night", src)
+
+    def test_the_table_says_when_no_night_is_current(self):
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        cell = re.search(r"^function nightCell.*?^}$", build_site.VIS_JS, re.S | re.M).group(0)
+        r = subprocess.run([node, "-e", cell + "\nconsole.log(nightCell(null, 'UTC'))"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("No current night in this forecast", r.stdout)
+        self.assertNotIn("0% lit", r.stdout)
 
     def test_the_visibility_note_matches_the_limits_and_makes_no_undated_score_claim(self):
         h = next(h for h in forecast.HAZARDS if h["id"] == "vis")
@@ -1911,6 +1924,10 @@ class LocationTests(unittest.TestCase):
         t = locations.build_point(z, {"utc_offset_seconds": -14400}, None, None, None,
                                   datetime(2026, 12, 30, 1, 0, tzinfo=timezone.utc), [])["today"]
         self.assertEqual((t["date"], t["sun"]["day"], t["night"]["day"]), ("2026-12-29",) * 3)
+        # The file stands until the next build: two minutes before nautical dawn it names the coming night.
+        t = locations.build_point(z, {"utc_offset_seconds": -14400}, None, None, None,
+                                  datetime(2026, 12, 30, 9, 53, tzinfo=timezone.utc), [])["today"]
+        self.assertEqual(t["night"]["day"], "2026-12-30")
 
     def test_an_expired_taf_is_never_shown_and_a_current_one_carries_its_times(self):
         doc = self._doc()

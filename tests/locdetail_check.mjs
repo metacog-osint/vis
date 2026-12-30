@@ -47,11 +47,15 @@ const white = [{ day: "a", nautical_dawn: null, local_noon_utc: "2026-06-21T10:0
   { day: "b", nautical_dawn: null, local_noon_utc: "2026-06-22T10:00Z" }];
 assert.equal(tonight(white, at("2026-06-22T09:00:00Z")).day, "a");
 assert.equal(tonight(white, at("2026-06-22T11:00:00Z")).day, "b");
-// Kaliningrad in June has civil twilight all the way to a sunrise: the night is over by the morning.
-const june = [{ day: "2026-06-20", nautical_dawn: null, civil_dawn: null, sunset_dawn: "2026-06-21T01:58Z",
+// Kaliningrad in June has no nautical dawn: the night is over at civil dawn, 01:01Z, before the sunrise at 01:58Z.
+const june = [{ day: "2026-06-20", nautical_dawn: null, civil_dawn: "2026-06-21T01:01Z", sunset_dawn: "2026-06-21T01:58Z",
   local_noon_utc: "2026-06-20T10:38Z" }, { day: "2026-06-21", nautical_dawn: null, sunset_dawn: "2026-06-22T01:58Z" }];
 assert.equal(tonight(june, at("2026-06-21T01:00:00Z")).day, "2026-06-20");
-assert.equal(tonight(june, at("2026-06-21T09:53:00Z")).day, "2026-06-21");
+assert.equal(tonight(june, at("2026-06-21T01:30:00Z")).day, "2026-06-21");
+// With no civil dawn either, it is over at sunrise.
+const bright = [{ ...june[0], civil_dawn: null }, june[1]];
+assert.equal(tonight(bright, at("2026-06-21T01:30:00Z")).day, "2026-06-20");
+assert.equal(tonight(bright, at("2026-06-21T09:53:00Z")).day, "2026-06-21");
 
 // The pop-up's sun and moon card: the night by the reader's clock, and words in place of zeros when there is none.
 const place = { today: { sun: { day: "2026-12-30" }, night: nights[2] }, night_before: nights[1],
