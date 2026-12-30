@@ -204,6 +204,11 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
 .rel-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .rel-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
 .rel-dot:hover { fill: var(--ink); }
+.rel-rest { fill: var(--card); stroke: var(--ink); stroke-width: 1.5; }
+.rel-note { margin: 4px 0 0; }
+.skill-result { margin: 0 0 8px; max-width: 900px; }
+#skill details.terms { max-width: none; margin: 8px 0; }
+table.skill caption { text-align: left; font-weight: 600; padding: 2px 0 6px; }
 .rel-tick { fill: var(--muted); font-size: 12px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
 .rel-axis { fill: var(--muted); font-size: 12px; }
 .thresh-list { margin: 0; padding-left: 18px; font-size: 13px; }

@@ -13,11 +13,13 @@ import sys
 import tempfile
 import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import feed_v2  # noqa: E402
+import forecast  # noqa: E402
 import gefs  # noqa: E402
 import locations  # noqa: E402
 import verify  # noqa: E402
@@ -513,6 +515,11 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
 .rel-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .rel-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
 .rel-dot:hover { fill: var(--ink); }
+.rel-rest { fill: var(--card); stroke: var(--ink); stroke-width: 1.5; }
+.rel-note { margin: 4px 0 0; }
+.skill-result { margin: 0 0 8px; max-width: 900px; }
+#skill details.terms { max-width: none; margin: 8px 0; }
+table.skill caption { text-align: left; font-weight: 600; padding: 2px 0 6px; }
 .rel-tick { fill: var(--muted); font-size: 12px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
 .rel-axis { fill: var(--muted); font-size: 12px; }
 .thresh-list { margin: 0; padding-left: 18px; font-size: 13px; }
@@ -985,7 +992,7 @@ def _thr(c: dict) -> str:
     return f'{"≤" if c["hazard"] in ("vis", "cold", "ceiling") else "≥"} {c["threshold"]:g} {c.get("unit") or ""}'.strip()
 
 
-# The reliability chart's plot box inside its 250 by 230 viewBox: left, top and side in px.
+# The reliability chart's plot box inside its 256 by 230 viewBox: left, top and side in px.
 REL_X0, REL_Y0, REL_SIDE = 58, 10, 180
 
 
@@ -1002,10 +1009,11 @@ def reliability_svg(c: dict) -> str:
     x = lambda p: REL_X0 + REL_SIDE * min(1.0, max(0.0, p))            # noqa: E731
     y = lambda o: REL_Y0 + REL_SIDE * (1 - min(1.0, max(0.0, o)))      # noqa: E731
     n_max = max(b["n"] for b in bands)
+    rest = [b for b in (c.get("without_top_station") or {}).get("reliability") or [] if b.get("n")]
     name = f'{HAZ_NAMES.get(c["hazard"], c["hazard"])} ({c["level"]})'
     label = (f'Reliability chart, {name}: ' + "; ".join(
         f'{b["band"]}, forecast {b["mean_p"]:.0%}, observed {b["observed"]:.0%}' for b in bands) + '.')
-    out = [f'<svg class="rel-svg" viewBox="0 0 250 230" role="img" aria-label="{escape(label, quote=True)}">']
+    out = [f'<svg class="rel-svg" viewBox="0 0 256 230" role="img" aria-label="{escape(label, quote=True)}">']
     for t in (0.0, 0.5, 1.0):
         out.append(f'<line class="rel-grid" x1="{x(t):g}" y1="{y(0):g}" x2="{x(t):g}" y2="{y(1):g}"/>'
                    f'<line class="rel-grid" x1="{x(0):g}" y1="{y(t):g}" x2="{x(1):g}" y2="{y(t):g}"/>'
@@ -1023,6 +1031,12 @@ def reliability_svg(c: dict) -> str:
         out.append(f'<circle class="rel-dot" cx="{x(b["mean_p"]):.1f}" cy="{y(b["observed"]):.1f}" r="{r:.1f}">'
                    f'<title>{escape(b["band"])}: forecast {b["mean_p"]:.0%}, observed {b["observed"]:.0%} '
                    f'({b["n"]:,} forecast{"" if b["n"] == 1 else "s"})</title></circle>')
+    for b in rest:      # hollow diamonds on top: the same bands without the station that holds the most events
+        cx, cy, d = x(b["mean_p"]), y(b["observed"]), 5.5
+        out.append(f'<path class="rel-rest" d="M{cx:.1f} {cy - d:.1f}L{cx + d:.1f} {cy:.1f}L{cx:.1f} {cy + d:.1f}'
+                   f'L{cx - d:.1f} {cy:.1f}Z"><title>{escape(b["band"])}, without that station: forecast '
+                   f'{b["mean_p"]:.0%}, observed {b["observed"]:.0%} ({b["n"]:,} forecast'
+                   f'{"" if b["n"] == 1 else "s"})</title></path>')
     out.append('</svg>')
     return "".join(out)
 
@@ -1035,22 +1049,179 @@ def reliability_html(cells: list[dict]) -> str:
         svg = reliability_svg(c)
         if svg:
             thr = _thr(c)
+            w = c.get("without_top_station") or {}
+            note = (f'<p class="small rel-note">Diamonds leave out {escape(station_name(w["station_left_out"]))}, which '
+                    f'had {w["its_events"]:,} of the {c["events"]:,} events.</p>') if w else ""
             figs.append(f'<figure class="rel-fig"><figcaption>{escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} '
                         f'({escape(c["level"])}{", " + escape(thr) if thr else ""}), {c["n"]:,} forecasts'
-                        f'</figcaption>{svg}</figure>')
+                        f'{" on " + format(c["station_days"], ",") + " station-days" if c.get("station_days") else ""}'
+                        f'</figcaption>{svg}{note}</figure>')
     if not figs:
         return ""
     return ('<h3 class="rel-head">Reliability</h3><p class="small">When Vis gave a probability, how often did the '
             'hazard then happen? Each dot is one ICD 203 likelihood band: across is the average probability Vis '
             'gave, up is how often the station then showed the hazard. On the dashed line the two match. A dot '
             'below the line means the forecasts in that band were too high; above it, too low. Larger dots hold '
-            'more forecasts; hover over a dot for its figures, which are also listed under the charts. Only rows '
-            'with enough forecasts to read are drawn, all lead days together.</p>'
+            'more forecasts. The hollow diamonds show the same bands without the station that had the most events, so '
+            'a chart whose dots and diamonds differ rests largely on one place. The figures are listed under the '
+            'charts. Only rows with enough forecasts to read are drawn, all lead days together.</p>'
             '<div class="rel-charts">' + "".join(figs) + '</div>')
 
 
+def station_name(zone_id: str) -> str:
+    """"Vilnius" for the point id "07_Russia_NATO-EYVI"; the id itself when config/points.json does not have it."""
+    if not _STATIONS:
+        _STATIONS.update({z["id"]: z.get("station") or z["id"] for z in forecast.expand_points(forecast.load_zones())})
+    return _STATIONS.get(zone_id, zone_id)
+
+
+_STATIONS: dict[str, str] = {}
+
+
+def _sgn(v) -> str:
+    return f"{v:+.2f}".replace("-", "−")
+
+
+def _range(pair) -> str:
+    return f"{_sgn(pair[0])} to {_sgn(pair[1])}" if pair else ""
+
+
+def _day(iso) -> str:
+    """"29 December 2026" for "2026-12-29"."""
+    try:
+        d = datetime.strptime(str(iso), "%Y-%m-%d")
+    except ValueError:
+        return str(iso)
+    return f"{d.day} {d:%B %Y}"
+
+
+def _plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
+
+
+def _versus(skill, pair, ref: str) -> str:
+    """How a skill score reads against its reference, with the interval, in words that follow the figures."""
+    word = "better than" if skill > 0 else "worse than" if skill < 0 else "the same as"
+    text = f"{word} {ref} (skill {_sgn(skill)}"
+    if pair:
+        text += f", 95% interval {_range(pair)}"
+        if pair[0] < 0 < pair[1]:
+            text += ", so the sample does not settle it"
+    return text + ")"
+
+
+def skill_result_html(doc: dict) -> str:
+    """The result in sentences, written from the scores at build time, so the words change when the figures do."""
+    from html import escape
+    allrows = {(c["hazard"], c["level"]): c for c in doc["scores"] if c["lead_days"] == "all"}
+    items = []
+    vis = allrows.get(("vis", "red")) or {}
+    if vis.get("readable") and vis.get("brier_skill_vs_sample_climatology") is not None:
+        iv = vis.get("interval") or {}
+        text = (f'<b>Visibility at or below {vis["threshold"]:,.0f} m.</b> These forecasts scored '
+                + _versus(vis["brier_skill_vs_sample_climatology"], iv.get("skill_vs_sample_climatology"),
+                          "giving every day the average rate for the period") + ".")
+        b = next((b for b in vis.get("reliability") or [] if b["band"] == "Very likely" and b.get("station_days")), None)
+        if b:
+            text += (f' When Vis gave a chance of 80 to 95%, low visibility followed {b["observed"]:.0%} of the time, in '
+                     f'{_plural(b["n"], "forecast")} at {_plural(b["stations"], "station")} on '
+                     f'{_plural(b["station_days"], "station-day")}.')
+        text += (' Vis shows visibility at most Yellow. <a href="https://github.com/metacog-osint/vis/blob/main/'
+                 'research/visibility-fog.md" rel="noopener">Why the forecast misses fog and haze, and the two repairs '
+                 'that were tested</a>.')
+        items.append(text)
+    cig = allrows.get(("ceiling", "amber")) or {}
+    if cig.get("readable") and cig.get("brier_skill_vs_sample_climatology") is not None:
+        iv = cig.get("interval") or {}
+        text = (f'<b>Ceiling at or below {cig["threshold"]:,.0f} m.</b> These forecasts scored '
+                + _versus(cig["brier_skill_vs_sample_climatology"], iv.get("skill_vs_sample_climatology"),
+                          "giving every station the same average rate") + ".")
+        own = cig.get("brier_skill_vs_station_base_rates")
+        if own is not None:
+            text += (' They scored ' + _versus(own, iv.get("skill_vs_station_base_rates"),
+                                               "giving each station its own average rate") + ".")
+            leads = [c["lead_days"] for c in doc["scores"] if c["hazard"] == "ceiling" and c["level"] == "amber"
+                     and c["lead_days"] != "all" and (c.get("brier_skill_vs_station_base_rates") or 0) > 0]
+            if own <= 0 and leads:
+                text += (f' By lead day, only {"day" if len(leads) == 1 else "days"} {_and([str(n) for n in leads])} beat '
+                         'that second reference (day 0 is the day of the forecast).')
+        w = cig.get("without_top_station") or {}
+        if w.get("brier_skill_vs_sample_climatology") is not None:
+            text += (f' {escape(station_name(w["station_left_out"]))} had {w["its_events"]:,} of the {cig["events"]:,} '
+                     f'events. Without it the first skill figure is {_sgn(w["brier_skill_vs_sample_climatology"])}')
+            b = next((b for b in w.get("reliability") or [] if b["band"] == "Very likely"), None)
+            text += (f', and a chance of 80 to 95% came true {b["observed"]:.0%} of the time ({_plural(b["n"], "forecast")} '
+                     f'on {_plural(b["station_days"], "station-day")}).') if b else "."
+        items.append(text)
+    none = [h for h in verify.SCORED if allrows.get((h, "amber"), {}).get("n") and not allrows[(h, "amber")]["events"]]
+    if none:
+        plain = {**CHECKED_NAMES, "ceiling": "the low ceiling", "tstorm": "thunderstorms"}
+        names = _and([plain.get(h, h) for h in none])
+        counts = _and([f'{allrows[(h, "amber")]["n"]:,} for {plain.get(h, h)}' for h in none])
+        items.append(f'<b>{escape(names[0].upper() + names[1:])}.</b> No station that reports has reached '
+                     f'{"these thresholds" if len(none) > 1 else "this threshold"} yet, so no event has tested these '
+                     f'forecasts ({escape(counts)}).')
+    if not items:
+        return ""
+    return ('<ul class="thresh-list skill-result">' + "".join(f"<li>{t}</li>" for t in items) + "</ul>"
+            '<p class="small">Skill compares the Brier score, the average squared error of the probabilities, with that of a '
+            'simple reference. A skill of 1 is perfect, 0 matches the reference, and below 0 is worse than it. A station-day is one '
+            'station on one UTC day.</p>')
+
+
+def _score_table(cells: list[dict], label: str) -> str:
+    from html import escape
+    # Wider than a phone: the box scrolls sideways, so it takes keyboard focus and a name (WCAG 2.1.1).
+    out = [f'<div class="table-wrap" tabindex="0" role="region" aria-label="{label}, scrolls sideways">'
+           '<table class="skill"><thead><tr><th>Hazard</th><th>Threshold</th><th>Lead (days)</th><th>Forecasts</th>'
+           '<th>Station-days</th><th>Observed</th><th>Points (with events)</th><th>Brier</th><th>Skill</th>'
+           '<th>95% interval</th><th>Skill vs each station</th><th>95% interval</th><th>Read</th></tr></thead><tbody>']
+    for c in cells:
+        lead = "all" if c["lead_days"] == "all" else str(c["lead_days"])
+        iv = c.get("interval") or {}
+        cls = ' class="skill-all"' if lead == "all" else ""
+        out.append(f'<tr{cls}><td>{escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} '
+                   f'({escape(c["level"])})</td><td>{escape(_thr(c))}</td><td>{lead}</td><td>{c["n"]:,}</td>'
+                   f'<td>{_num(c.get("station_days"), "{:,}")}</td>'
+                   f'<td>{c["events"]:,}</td><td>{c.get("points", 0)} ({c.get("points_with_events", 0)})</td>'
+                   f'<td>{_num(c.get("brier"))}</td><td>{_num(c.get("brier_skill_vs_sample_climatology"), "{:+.2f}")}</td>'
+                   f'<td>{_range(iv.get("skill_vs_sample_climatology")) or "–"}</td>'
+                   f'<td>{_num(c.get("brier_skill_vs_station_base_rates"), "{:+.2f}")}</td>'
+                   f'<td>{_range(iv.get("skill_vs_station_base_rates")) or "–"}</td>'
+                   f'<td>{"yes" if c.get("readable") else "too few to read"}</td></tr>')
+    out.append('</tbody></table></div>')
+    return "".join(out)
+
+
+def _band_table(c: dict) -> str:
+    """The figures behind one chart: every band, with its counts, and the same band without the top station."""
+    from html import escape
+    w = c.get("without_top_station") or {}
+    rest = {b["band"]: b for b in w.get("reliability") or []}
+    name = f'{escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} ({escape(c["level"])})'
+    out = [f'<div class="table-wrap" tabindex="0" role="region" aria-label="Reliability figures, {name}, scrolls sideways">'
+           f'<table class="skill"><caption>{name}, {escape(_thr(c))}, all lead days</caption><thead><tr>'
+           '<th scope="col">Band</th><th scope="col">Forecast</th><th scope="col">Observed</th><th scope="col">Forecasts</th>'
+           '<th scope="col">Stations</th><th scope="col">Station-days</th>']
+    if w:
+        out.append(f'<th scope="col">Observed without {escape(station_name(w["station_left_out"]))}</th>'
+                   '<th scope="col">Forecasts</th><th scope="col">Station-days</th>')
+    out.append('</tr></thead><tbody>')
+    for b in c.get("reliability") or []:
+        out.append(f'<tr><td>{escape(b["band"])}</td><td>{b["mean_p"]:.0%}</td><td>{b["observed"]:.0%}</td>'
+                   f'<td>{b["n"]:,}</td><td>{_num(b.get("stations"), "{:,}")}</td><td>{_num(b.get("station_days"), "{:,}")}</td>')
+        if w:
+            q = rest.get(b["band"])
+            out.append(f'<td>{q["observed"]:.0%}</td><td>{q["n"]:,}</td><td>{q["station_days"]:,}</td>' if q
+                       else '<td>–</td><td>0</td><td>0</td>')
+        out.append('</tr>')
+    out.append('</tbody></table></div>')
+    return "".join(out)
+
+
 def verification_html(doc: dict | None) -> str:
-    """The "Measured skill" card, rendered at build time from tools/verify.py's scores (escaped, no script)."""
+    """The "Measured skill" card, rendered at build time from tools/verify.py's scores (escaped, no script): the result
+    in sentences, the charts, then the tables, with the rows that saw no event and the method folded."""
     from html import escape
     head = ('<section class="method-grid" aria-label="Measured skill"><div class="card" id="skill">'
             '<h2>Measured skill</h2>')
@@ -1060,16 +1231,37 @@ def verification_html(doc: dict | None) -> str:
     if doc.get("carried_over"):
         head += (f'<p class="small"><b>This build could not score.</b> The scores below are the ones published at '
                  f'{escape(str(doc.get("generated_at", "an earlier time"))[:16].replace("T", " "))} UTC.</p>')
-    out = [head, f'<p class="small">Each forecast since 19 Nov 2026 (nothing earlier was stored) is checked against the '
-           f'station’s METAR reports once its UTC day has ended: {escape(str(doc.get("first_day")))} to '
-           f'{escape(str(doc.get("last_day")))}, {doc.get("resolved", 0):,} forecasts resolved and '
+    out = [head]
+    if doc.get("first_day"):
+        out.append(f'<p class="small">Vis checked its forecasts for {escape(_day(doc["first_day"]))} to '
+                   f'{escape(_day(doc["last_day"]))} against the stations’ METAR reports. It could resolve '
+                   f'{doc.get("resolved", 0):,} forecasts.</p>')
+    out.append(skill_result_html(doc))
+    rel = [c for c in doc["scores"] if c["lead_days"] == "all" and c.get("readable")]
+    out.append(reliability_html(rel))
+    if rel:
+        out.append('<details class="terms"><summary>Figures behind the charts</summary>'
+                   + "".join(_band_table(c) for c in rel) + '</details>')
+    seen = [c for c in doc["scores"] if c.get("events")]
+    empty = [c for c in doc["scores"] if not c.get("events")]
+    if seen:
+        out.append('<h3 class="rel-head">Scores by hazard and lead day</h3>' + _score_table(seen, "Measured skill scores"))
+    if empty:
+        out.append(f'<details class="terms"><summary>{_plural(len(empty), "row")} with no observed event</summary>'
+                   + _score_table(empty, "Measured skill scores with no observed event") + '</details>')
+    out.append(f'<details class="terms"><summary>How the forecasts are scored</summary><p class="small">Each forecast since 19 Nov 2026 (nothing earlier was stored) is checked against the '
+           f'station’s METAR reports once its UTC day has ended: '
+           f'{doc.get("resolved", 0):,} forecasts resolved and '
            f'{doc.get("unresolved", 0):,} unresolved (no reports from the station, too few reports, or a window '
            f'too short for the two-step rule). One forecast per model run is counted. Lower Brier is better; skill '
            f'is against the sample’s own observed frequency, so 0 means no better than always forecasting that '
            f'rate. “Skill vs each station” asks more: it uses each station’s own observed frequency, so a forecast that only knows '
            f'which stations often see the event (Vilnius is usually overcast, Havana is not) scores about 0 there, and only a forecast that '
            f'also tells the days apart beats it. Those frequencies come from the same short sample that is scored, so '
-           f'over a few weeks this is a hard reference and the figure reads lower than the pooled one. A row is marked too few to read unless it has {escape(str(r.get("readable_when", "")))}. '
+           f'over a few weeks this is a hard reference and the figure reads lower than the pooled one. '
+           'The 95% interval comes from 1,000 redraws of whole UTC days with replacement, because the forecasts of one day '
+           'succeed or fail together. Spells of similar weather last several days, so the true interval is wider. '
+           f'A row is marked too few to read unless it has {escape(str(r.get("readable_when", "")))}. '
            f'Rain, snow, low cloud cover and icing are not scored: METARs do not measure them the way the forecast '
            f'states them. The low ceiling trial is scored against the METAR ceiling (lowest broken, overcast or '
             f'obscured layer); it reads RH at the four lowest model levels, so a cloud base between 200 and 305 m '
@@ -1079,31 +1271,7 @@ def verification_html(doc: dict | None) -> str:
                       for s in doc.get("set_aside", []) if s.get("hazard") == "ceiling" and s.get("n"))
             + 'The thunderstorm trial counts as observed when any report in the window has TS, VCTS or RETS; '
             'cumulonimbus cloud alone does not count, and a missing report is never a no. '
-            'Thresholds are indicative; not for flight planning.</p>',
-            # Wider than a phone: the box scrolls sideways, so it takes keyboard focus and a name (WCAG 2.1.1).
-            '<div class="table-wrap" tabindex="0" role="region" aria-label="Measured skill scores, scrolls sideways">'
-            '<table class="skill"><thead><tr><th>Hazard</th><th>Threshold</th>'
-           '<th>Lead (days)</th><th>Forecasts</th><th>Observed</th><th>Points (with events)</th><th>Brier</th>'
-           '<th>Skill</th><th>Skill vs each station</th><th>Read</th></tr></thead><tbody>']
-    for c in doc["scores"]:
-        thr = _thr(c)
-        lead = "all" if c["lead_days"] == "all" else str(c["lead_days"])
-        read = "yes" if c.get("readable") else "too few to read"
-        cls = ' class="skill-all"' if lead == "all" else ""
-        out.append(f'<tr{cls}><td>{escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} '
-                   f'({escape(c["level"])})</td><td>{escape(thr)}</td><td>{lead}</td><td>{c["n"]}</td>'
-                   f'<td>{c["events"]}</td><td>{c.get("points", 0)} ({c.get("points_with_events", 0)})</td>'
-                   f'<td>{_num(c.get("brier"))}</td><td>{_num(c.get("brier_skill_vs_sample_climatology"), "{:+.2f}")}</td>'
-                   f'<td>{_num(c.get("brier_skill_vs_station_base_rates"), "{:+.2f}")}</td>'
-                   f'<td>{read}</td></tr>')
-    out.append('</tbody></table></div>')
-    rel = [c for c in doc["scores"] if c["lead_days"] == "all" and c.get("readable")]
-    out.append(reliability_html(rel))
-    for c in rel:
-        out.append(f'<p class="small"><b>Reliability, {escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} '
-                   f'({escape(c["level"])}), all leads:</b> ' + "; ".join(
-                       f'{escape(b["band"])}: forecast {b["mean_p"]:.0%}, observed {b["observed"]:.0%} (n {b["n"]})'
-                       for b in c.get("reliability", [])) + '.</p>')
+            'Thresholds are indicative; not for flight planning.</p></details>')
     out.append('<p class="small">Data: <a href="data/verification.json">scores (JSON)</a>. The probability and the outcome of every scored forecast are public in '
                '<a href="https://github.com/metacog-osint/vis/tree/main/history/verify" rel="noopener">history/verify</a>, '
                'so anyone can recompute these scores with <span class="mono">python tools/verify.py score</span>. The raw '

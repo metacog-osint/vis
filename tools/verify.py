@@ -47,6 +47,7 @@ run are not counted twice. Standard library only.
 import argparse
 import gzip
 import json
+import random
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -76,6 +77,12 @@ GRACE_H = 6
 READ_MIN_N = 100
 READ_MIN_EVENTS = 10
 READ_MIN_POINTS = 3  # points with at least one observed event, so one station cannot decide a row
+# The interval on a readable row's skill: whole UTC days are drawn with replacement, every forecast of a drawn day
+# together, because the forecasts of one day at one station (and at its neighbours) stand or fall together. Days are
+# drawn one at a time, so a spell of similar days still makes the interval look narrower than it should be.
+INTERVAL_DRAWS = 1000
+INTERVAL_LEVEL = 0.95
+INTERVAL_SEED = 20261230   # fixed, so the same stores always give the same interval
 # Reliability bins: the ICD 203 likelihood bands Vis's terms use.
 BINS = [(0.0, 0.05, "Almost no chance"), (0.05, 0.20, "Very unlikely"), (0.20, 0.45, "Unlikely"),
         (0.45, 0.55, "Roughly even chance"), (0.55, 0.80, "Likely"), (0.80, 0.95, "Very likely"),
@@ -386,39 +393,124 @@ def joined(verify_dir):
     return rows
 
 
-def _cell(rows):
-    n = len(rows)
-    ev = sum(r["outcome"] for r in rows)
-    brier = sum((r["p"] - r["outcome"]) ** 2 for r in rows) / n if n else None
-    base = ev / n if n else None
-    clim = base * (1 - base) if n else None
-    bss = (1 - brier / clim) if n and clim else None
-    # The same score against each station's own observed frequency instead of the pooled one. The rates come from the
-    # sample being scored, so this is a hard reference: it can only be matched by knowing which stations see the event.
-    zn, ze = {}, {}
-    for r in rows:
-        zn[r["zone"]] = zn.get(r["zone"], 0) + 1
-        ze[r["zone"]] = ze.get(r["zone"], 0) + r["outcome"]
-    zclim = sum((r["outcome"] - ze[r["zone"]] / zn[r["zone"]]) ** 2 for r in rows) / n if n else None
-    bss_z = (1 - brier / zclim) if n and zclim else None
+def _bands(rows):
+    """Reliability in the ICD 203 bands, with the stations and station-days each band's forecasts come from."""
     rel = []
     for lo, hi, term in BINS:
         b = [r for r in rows if lo <= r["p"] < hi]
         if b:
             rel.append({"band": term, "n": len(b), "mean_p": round(sum(r["p"] for r in b) / len(b), 3),
-                        "observed": round(sum(r["outcome"] for r in b) / len(b), 3)})
-    pts_ev = len({r["zone"] for r in rows if r["outcome"]})
-    readable = n >= READ_MIN_N and ev >= READ_MIN_EVENTS and pts_ev >= READ_MIN_POINTS
-    return {"n": n, "events": ev, "points": len({r["zone"] for r in rows}),
-            "points_with_events": pts_ev, "brier": None if brier is None else round(brier, 4),
-            "base_rate": None if base is None else round(base, 4),
+                        "observed": round(sum(r["outcome"] for r in b) / len(b), 3),
+                        "events": sum(r["outcome"] for r in b), "stations": len({r["zone"] for r in b}),
+                        "station_days": _station_days(b)})
+    return rel
+
+
+def _station_days(rows):
+    return len({(r["zone"], r["day"]) for r in rows})
+
+
+def _skills(rows):
+    """(Brier score, skill against the pooled observed frequency, skill against each station's own).
+
+    The station rates come from the sample being scored, so the second is a hard reference: it can only be matched by
+    knowing which stations see the event."""
+    n = len(rows)
+    if not n:
+        return None, None, None
+    brier = sum((r["p"] - r["outcome"]) ** 2 for r in rows) / n
+    base = sum(r["outcome"] for r in rows) / n
+    clim = base * (1 - base)
+    zn, ze = {}, {}
+    for r in rows:
+        zn[r["zone"]] = zn.get(r["zone"], 0) + 1
+        ze[r["zone"]] = ze.get(r["zone"], 0) + r["outcome"]
+    zclim = sum(ze[z] * (1 - ze[z] / zn[z]) for z in zn) / n
+    return brier, (1 - brier / clim) if clim else None, (1 - brier / zclim) if zclim else None
+
+
+def skill_interval(rows, draws=INTERVAL_DRAWS, seed=INTERVAL_SEED):
+    """The 95% interval of both skills when whole UTC days are resampled with replacement. None under two days."""
+    zones = sorted({r["zone"] for r in rows})
+    col = {z: i for i, z in enumerate(zones)}
+    days = {}
+    for r in rows:
+        d = days.setdefault(r["day"], [0.0, {}])
+        d[0] += (r["p"] - r["outcome"]) ** 2
+        c = d[1].setdefault(col[r["zone"]], [0, 0])
+        c[0] += 1
+        c[1] += r["outcome"]
+    if len(days) < 2:
+        return None
+    packed = [(se, [(z, n, e) for z, (n, e) in cells.items()]) for _, (se, cells) in sorted(days.items())]
+    rng = random.Random(seed)
+    pooled, own = [], []
+    for _ in range(draws):
+        zn, ze, se = [0] * len(zones), [0] * len(zones), 0.0
+        for err, cells in rng.choices(packed, k=len(packed)):
+            se += err
+            for z, n, e in cells:
+                zn[z] += n
+                ze[z] += e
+        n, ev = sum(zn), sum(ze)
+        clim = ev * (1 - ev / n)
+        zclim = sum(e * (1 - e / k) for k, e in zip(zn, ze) if k)
+        if clim > 0:
+            pooled.append(1 - se / clim)
+        if zclim > 0:
+            own.append(1 - se / zclim)
+
+    def ends(vals):
+        if len(vals) < draws / 2:      # most draws held no event, so the ends would say nothing
+            return None
+        vals.sort()
+        tail = (1 - INTERVAL_LEVEL) / 2
+        return [round(vals[int(tail * len(vals))], 3), round(vals[min(len(vals) - 1, int((1 - tail) * len(vals)))], 3)]
+    return {"level": INTERVAL_LEVEL, "method": "whole UTC days resampled with replacement", "days": len(packed),
+            "draws": draws, "skill_vs_sample_climatology": ends(pooled), "skill_vs_station_base_rates": ends(own)}
+
+
+def without_top_station(rows):
+    """The same scores without the station that holds the most observed events, so a reader can see how far one station
+    decides the row. None when no event was observed."""
+    ev = {}
+    for r in rows:
+        ev[r["zone"]] = ev.get(r["zone"], 0) + r["outcome"]
+    if not any(ev.values()):
+        return None
+    top = max(sorted(ev), key=lambda z: ev[z])
+    rest = [r for r in rows if r["zone"] != top]
+    _, bss, bss_z = _skills(rest)
+    return {"station_left_out": top, "its_events": ev[top], "n": len(rest), "events": sum(ev.values()) - ev[top],
+            "station_days": _station_days(rest),
             "brier_skill_vs_sample_climatology": None if bss is None else round(bss, 3),
             "brier_skill_vs_station_base_rates": None if bss_z is None else round(bss_z, 3),
-            "readable": readable,
-            "note": None if readable else (f"too few to read (needs {READ_MIN_N} forecasts and {READ_MIN_EVENTS} "
-                                           f"observed events at {READ_MIN_POINTS} or more points; has {n}, {ev} "
-                                           f"and {pts_ev})"),
-            "reliability": rel}
+            "reliability": _bands(rest)}
+
+
+def _cell(rows):
+    n = len(rows)
+    ev = sum(r["outcome"] for r in rows)
+    brier, bss, bss_z = _skills(rows)
+    base = ev / n if n else None
+    pts_ev = len({r["zone"] for r in rows if r["outcome"]})
+    readable = n >= READ_MIN_N and ev >= READ_MIN_EVENTS and pts_ev >= READ_MIN_POINTS
+    out = {"n": n, "events": ev, "points": len({r["zone"] for r in rows}),
+           "points_with_events": pts_ev, "station_days": _station_days(rows),
+           "station_days_with_events": _station_days([r for r in rows if r["outcome"]]),
+           "brier": None if brier is None else round(brier, 4),
+           "base_rate": None if base is None else round(base, 4),
+           "brier_skill_vs_sample_climatology": None if bss is None else round(bss, 3),
+           "brier_skill_vs_station_base_rates": None if bss_z is None else round(bss_z, 3),
+           "readable": readable,
+           "note": None if readable else (f"too few to read (needs {READ_MIN_N} forecasts and {READ_MIN_EVENTS} "
+                                          f"observed events at {READ_MIN_POINTS} or more points; has {n}, {ev} "
+                                          f"and {pts_ev})"),
+           "reliability": _bands(rows)}
+    if readable:
+        out["interval"] = skill_interval(rows)
+        out["without_top_station"] = without_top_station(rows)
+    return out
 
 
 def score(rows, now=None):
@@ -468,6 +560,10 @@ def score(rows, now=None):
             "readable_when": (f"at least {READ_MIN_N} forecasts and {READ_MIN_EVENTS} observed events, at "
                               f"{READ_MIN_POINTS} or more points"),
             "steps": f"{STEP_H}-hourly model steps, nearest report within {NEAR_MIN} min",
+            "station_day": "one station on one UTC day; its forecasts from several runs count once",
+            "interval": (f"{INTERVAL_LEVEL:.0%}, from {INTERVAL_DRAWS:,} draws of whole UTC days with replacement; "
+                         "runs of similar days make the true interval wider"),
+            "without_top_station": "the same scores without the station that holds the most observed events",
             "not_observed_needs": f"{int(MIN_COVERAGE * 100)}% of steps with a report",
             "thresholds": "indicative (JP 3-59 gives no numeric limits); not for flight planning",
             "thunderstorms": ("observed when any report from the window's first 3-hourly step to the end of the UTC "
