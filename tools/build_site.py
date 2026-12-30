@@ -287,7 +287,7 @@ INDEX_HTML = """<!doctype html>
       <a href="data/locations.json">Locations (JSON)</a>
       <a href="data/verification.json">Scores (JSON)</a>
       <a href="data/swx.json">Space weather outlook (JSON)</a>
-      <a href="https://github.com/metacog-osint/vis/tree/main/history" rel="noopener">Observations and scored forecasts</a>
+      <a href="https://github.com/metacog-osint/vis/tree/main/history" rel="noopener">Scored forecasts and outcomes</a>
       <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a></nav>
     <p class="subscribe">Subscribe: <a href="feeds/feed.xml">every new forecast and level change</a> (Atom;
       <a href="feeds/feed.json">JSON Feed</a>), <a href="feeds/warnings.xml">Amber and Red forecasts only</a>, or one
@@ -349,7 +349,7 @@ body {
 }
 .eyebrow {
   margin: 0 0 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -421,6 +421,7 @@ h1 .sub {
   color: var(--ink);
 }
 .table-wrap {
+  position: relative;   /* holds the .sr text inside the box; without it that text stretches the page below the footer */
   overflow-x: auto;
   background: var(--card);
   border: 1px solid var(--rule);
@@ -453,7 +454,7 @@ h1 .sub {
 .station-meta {
   display: block;
   font-family: "IBM Plex Mono", monospace;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--muted);
   margin-top: 2px;
@@ -465,7 +466,7 @@ h1 .sub {
   margin-bottom: 2px;
 }
 .driver-line {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.35;
 }
 .night-cell {
@@ -512,14 +513,14 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
 .rel-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .rel-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
 .rel-dot:hover { fill: var(--ink); }
-.rel-tick { fill: var(--muted); font-size: 10.5px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
-.rel-axis { fill: var(--muted); font-size: 11px; }
+.rel-tick { fill: var(--muted); font-size: 12px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.rel-axis { fill: var(--muted); font-size: 12px; }
 .thresh-list { margin: 0; padding-left: 18px; font-size: 13px; }
 .thresh-list li { margin-bottom: 6px; }
-.cig-reach { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 11px;
+.cig-reach { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 12px;
   color: var(--ink); text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
 .reach-head { display: block; margin: 6px 0 2px; }
-.no-metar { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 11px;
+.no-metar { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 12px;
   color: var(--muted); cursor: help; }
 .reach-list { margin: 2px 0 0; padding-left: 18px; }
 .reach-list li { margin-bottom: 3px; }
@@ -532,7 +533,7 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
 /* Footer row for data and code links (hub tic-shell.css v1.1, ideas#84), in Vis's colours */
 .tic-data { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 16px 0 8px; padding-top: 12px;
   border-top: 1px solid var(--rule); font-size: 0.85rem; line-height: 1.4; }
-.tic-data-k { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.tic-data-k { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .tic-data a { display: inline-flex; align-items: center; min-height: 24px; text-decoration: underline; text-underline-offset: 2px; }
 .tic-data a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 @media (max-width: 760px) { .tic-data { gap: 2px 14px; } .tic-data-k { flex-basis: 100%; } }
@@ -607,7 +608,7 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
   border: 1px solid var(--rule);
 }
 .wx-map .leaflet-container, .wx-map.leaflet-container { background: #101C2C; font: 12px/1.4 "IBM Plex Sans", system-ui, sans-serif; }
-.wx-map .leaflet-control-attribution { font-size: 10.5px; max-width: 70%; }
+.wx-map .leaflet-control-attribution { font-size: 12px; max-width: 70%; }
 .wx-map .leaflet-popup-content { font-size: 12.5px; }
 .wx-status { margin: 8px 0 0; color: #5A2C00; }
 .wx-status[hidden] { display: none; }
@@ -1103,9 +1104,11 @@ def verification_html(doc: dict | None) -> str:
                    f'({escape(c["level"])}), all leads:</b> ' + "; ".join(
                        f'{escape(b["band"])}: forecast {b["mean_p"]:.0%}, observed {b["observed"]:.0%} (n {b["n"]})'
                        for b in c.get("reliability", [])) + '.</p>')
-    out.append('<p class="small">Data: <a href="data/verification.json">scores (JSON)</a>; every observation and '
-               'scored forecast is kept in <a href="https://github.com/metacog-osint/vis/tree/main/history" '
-               'rel="noopener">history/</a>.</p></div></section>')
+    out.append('<p class="small">Data: <a href="data/verification.json">scores (JSON)</a>. The probability and the outcome of every scored forecast are public in '
+               '<a href="https://github.com/metacog-osint/vis/tree/main/history/verify" rel="noopener">history/verify</a>, '
+               'so anyone can recompute these scores with <span class="mono">python tools/verify.py score</span>. The raw '
+               'station reports in <a href="https://github.com/metacog-osint/vis/tree/main/history/metar" '
+               'rel="noopener">history/metar</a> stop at 7 December 2026.</p></div></section>')
     return "".join(out)
 
 

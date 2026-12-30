@@ -1,8 +1,27 @@
 # Vis
 
-Operational weather and illumination for each of Watchfloor's conflict zones, from The Intelligence Company:
-the likelihood, over the next seven days, that weather reaches levels that degrade operations at each zone's
-reference airfield or port, and tonight's light. Planned at https://vis.theintelligence.company.
+Vis forecasts how likely the next seven days' weather is to degrade operations at an airfield or port in each of
+Watchfloor's conflict zones, and gives tonight's light there. It checks its forecasts against airfield weather reports
+and publishes the scores, including the ones that show a forecast failing.
+
+**Live site: https://vis.theintelligence.company** (from The Intelligence Company)
+
+[![The Vis preview card, a table of daily weather likelihoods for a forecast point in Ukraine](site/og-card.png)](https://vis.theintelligence.company)
+
+## How good the forecasts are
+
+Vis stores each forecast when it is made and compares it with the airfield's own reports (METARs) once the day has
+ended. The clearest result so far is a failure. From 19 November to 29 December 2026, Vis's forecasts of visibility at or below
+1,000 m scored worse than giving every day the average rate for those weeks. Their Brier skill score was -0.11 over
+13,078 forecasts, where 0 matches that average rate. When Vis gave a chance of 80 to 95%, low visibility followed
+16% of the time, in 82 forecasts at 3 stations on 25 station-days. Vis therefore never shows a visibility
+forecast above Yellow.
+
+The current scores for every hazard are in [Measured skill](https://vis.theintelligence.company/#skill) on the site, and
+the method is in [doctrine/method.md](doctrine/method.md). `python tools/verify.py score` recomputes them from
+`history/verify/`, which holds the probability and the outcome of each scored forecast.
+
+## How it works
 
 - Forecast: NOAA GEFS (31 members) and ECMWF IFS (51 members) ensembles through the Open-Meteo Ensemble API;
   the share of members reaching each threshold is the probability, with its ICD 203 term, on a likelihood-by-impact

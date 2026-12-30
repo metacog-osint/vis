@@ -213,7 +213,7 @@ async function init() {
   $("swx-noaa").innerHTML = noaaTable(doc) + (doc.noaa.probabilities ? "" : '<p class="small">NOAA’s storm chances (active, minor, moderate, strong to extreme) are not in Noisefloor’s file yet, so the storm and aurora lines below quote NOAA’s forecast Kp and give no probability.</p>');
   $("swx-thead").innerHTML = `<tr><th scope="col">Zone and point</th>${days.map((d) => `<th scope="col">${esc(fmtDay(d.day))}<span class="station-meta">UTC day</span></th>`).join("")}<th scope="col">At this magnetic latitude</th></tr>`;
   $("swx-tbody").innerHTML = (doc.points || []).map((p) => `<tr class="${p.role === "reference" ? "ref-row" : "alt-row"}">${rowHead(p)}${(p.days || []).map(dayCell).join("")}${latCell(p, doc)}</tr>`).join("");
-  const cr = (doc.credits || []).map((c) => esc(c.credit || c.publisher)).filter(Boolean);
+  const cr = (doc.credits || []).map((c) => c.credit || c.publisher).filter(Boolean);   // written with textContent, so not escaped here
   $("swx-credit").textContent = cr.length ? `Data: ${cr.join("; ")}; read from Noisefloor’s published file.` : "";
 }
 
