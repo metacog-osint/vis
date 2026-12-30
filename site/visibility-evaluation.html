@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Evaluation of the low-visibility forecast · Vis</title>
+  <meta name="description" content="When Vis gave an 80 to 95% chance of visibility at or below 1,000 m, it followed 16% of the time. This page gives the counts, the misses and what changed.">
+  <link rel="canonical" href="https://vis.theintelligence.company/visibility-evaluation">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="The Intelligence Company">
+  <meta property="og:title" content="Evaluation of the low-visibility forecast">
+  <meta property="og:description" content="When Vis gave an 80 to 95% chance of visibility at or below 1,000 m, it followed 16% of the time. This page gives the counts, the misses and what changed.">
+  <meta property="og:url" content="https://vis.theintelligence.company/visibility-evaluation">
+  <meta property="og:image" content="https://vis.theintelligence.company/og-card.png?v=9c8552d2fc">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="tic-nav.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="eval.css">
+</head>
+<body>
+  <!-- Written by tools/eval_visibility.py from research/visibility-evaluation/results.json. Edit that script. -->
+  <a class="skip" href="#main">Skip to content</a>
+  <main id="main" class="wrap eval">
+    <p class="eval-back"><a href="./">Vis: weather and moonlight forecasts</a></p>
+    <h1>Evaluation of the low-visibility forecast</h1>
+    <p class="eval-lede">Vis’s forecast of visibility at or below 1,000 m is not reliable yet. When it gave a chance of 80 to 95%,
+      low visibility followed 15.9% of the time. That figure rests on 82 forecasts, which cover 3 stations and
+      25 station-days. The sample runs from 19 November 2026 to 29 December 2026.</p>
+
+    <h2>Question</h2>
+    <p>When Vis gives a chance that visibility at an airfield will fall to 1,000 m or less, how often does that happen?</p>
+
+    <h2>Rule</h2>
+    <p>Each of the 31 members of NOAA’s Global Ensemble Forecast System (GEFS) gives a visibility every 3 hours. A member
+      counts when its visibility is at or below 1,000 m on two consecutive steps in a UTC day. Since 9 December 2026 the
+      second step may be 00 UTC on the next day. The chance is the share of members that count. Vis’s colour rule turns Red when the chance of this threshold reaches 45%.</p>
+
+    <h2>Data</h2>
+    <p>Vis stored 24,459 forecasts for 31 points, from zero to six days ahead. It keeps one
+      forecast for each model run. The airfields’ own reports (METARs, from NOAA’s Aviation Weather Center) could settle
+      13,078 of them at 20 stations. Those forecasts cover 714 station-days, and
+      23 of those station-days had low visibility.</p>
+
+    <h2>Definitions</h2>
+    <dl class="eval-defs">
+      <dt>Event</dt><dd>The station reported visibility at or below 1,000 m at two consecutive 3-hourly steps.</dd>
+      <dt>Hit</dt><dd>Vis gave a chance of 45% or more, and the event followed.</dd>
+      <dt>False alarm</dt><dd>Vis gave a chance of 45% or more, and the event did not follow.</dd>
+      <dt>Miss</dt><dd>The event followed a chance below 45%.</dd>
+      <dt>Station-day</dt><dd>One station on one UTC day. Several forecasts for it share one outcome, so this count shows
+        better than the number of forecasts how much evidence there is.</dd>
+    </dl>
+
+    <h2>Results</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Forecast chance against what the stations reported, scrolls sideways"><table class="skill"><caption>Forecast chance against what the stations reported</caption><thead><tr><th scope="col">Likelihood band</th><th scope="col">Chance given</th><th scope="col">Average chance</th><th scope="col">Observed</th><th scope="col">95% interval</th><th scope="col">Forecasts</th><th scope="col">Events</th><th scope="col">Stations</th><th scope="col">Station-days</th></tr></thead><tbody><tr><th scope="row">Almost no chance</th><td>0 to 5%</td><td>0.1%</td><td>1.8%</td><td>0.9% to 2.7%</td><td>12,053</td><td>216</td><td>20</td><td>696</td></tr><tr><th scope="row">Very unlikely</th><td>5 to 20%</td><td>11.7%</td><td>7.4%</td><td>0.3% to 18.1%</td><td>349</td><td>26</td><td>4</td><td>73</td></tr><tr><th scope="row">Unlikely</th><td>20 to 45%</td><td>32.0%</td><td>18.2%</td><td>2.7% to 35.6%</td><td>214</td><td>39</td><td>4</td><td>47</td></tr><tr><th scope="row">Roughly even chance</th><td>45 to 55%</td><td>49.6%</td><td>22.3%</td><td>1.1% to 43.1%</td><td>94</td><td>21</td><td>3</td><td>31</td></tr><tr><th scope="row">Likely</th><td>55 to 80%</td><td>67.4%</td><td>14.5%</td><td>2.6% to 32.7%</td><td>117</td><td>17</td><td>3</td><td>29</td></tr><tr><th scope="row">Very likely</th><td>80 to 95%</td><td>86.8%</td><td>15.9%</td><td>3.1% to 35.3%</td><td>82</td><td>13</td><td>3</td><td>25</td></tr><tr><th scope="row">Almost certain</th><td>95 to 100%</td><td>99.5%</td><td>60.9%</td><td>31.6% to 83.1%</td><td>169</td><td>103</td><td>2</td><td>19</td></tr></tbody></table></div>
+    <p>The 95% interval comes from 1,000 redraws of whole UTC days with replacement.</p>
+    <figure class="eval-fig"><svg class="rel-svg" viewBox="0 0 256 230" role="img" aria-label="Reliability chart, Poor visibility (trial) (red): Almost no chance, forecast 0%, observed 2%; Very unlikely, forecast 12%, observed 7%; Unlikely, forecast 32%, observed 18%; Roughly even chance, forecast 50%, observed 22%; Likely, forecast 67%, observed 14%; Very likely, forecast 87%, observed 16%; Almost certain, forecast 100%, observed 61%."><line class="rel-grid" x1="58" y1="190" x2="58" y2="10"/><line class="rel-grid" x1="58" y1="190" x2="238" y2="190"/><text class="rel-tick" x="58" y="210" text-anchor="middle">0%</text><text class="rel-tick" x="46" y="193.5" text-anchor="end">0%</text><line class="rel-grid" x1="148" y1="190" x2="148" y2="10"/><line class="rel-grid" x1="58" y1="100" x2="238" y2="100"/><text class="rel-tick" x="148" y="210" text-anchor="middle">50%</text><text class="rel-tick" x="46" y="103.5" text-anchor="end">50%</text><line class="rel-grid" x1="238" y1="190" x2="238" y2="10"/><line class="rel-grid" x1="58" y1="10" x2="238" y2="10"/><text class="rel-tick" x="238" y="210" text-anchor="middle">100%</text><text class="rel-tick" x="46" y="13.5" text-anchor="end">100%</text><line class="rel-perfect" x1="58" y1="190" x2="238" y2="10"/><text class="rel-axis" x="148" y="226" text-anchor="middle">Forecast probability</text><text class="rel-axis" x="10" y="100" text-anchor="middle" transform="rotate(-90 10 100)">Observed frequency</text><polyline class="rel-line" points="58.2,186.8 79.1,176.7 115.6,157.2 147.3,149.9 179.3,163.9 214.2,161.4 237.1,80.4"/><circle class="rel-dot" cx="58.2" cy="186.8" r="8.0"><title>Almost no chance: forecast 0%, observed 2% (12,053 forecasts)</title></circle><circle class="rel-dot" cx="79.1" cy="176.7" r="4.7"><title>Very unlikely: forecast 12%, observed 7% (349 forecasts)</title></circle><circle class="rel-dot" cx="115.6" cy="157.2" r="4.5"><title>Unlikely: forecast 32%, observed 18% (214 forecasts)</title></circle><circle class="rel-dot" cx="147.3" cy="149.9" r="4.4"><title>Roughly even chance: forecast 50%, observed 22% (94 forecasts)</title></circle><circle class="rel-dot" cx="179.3" cy="163.9" r="4.4"><title>Likely: forecast 67%, observed 14% (117 forecasts)</title></circle><circle class="rel-dot" cx="214.2" cy="161.4" r="4.3"><title>Very likely: forecast 87%, observed 16% (82 forecasts)</title></circle><circle class="rel-dot" cx="237.1" cy="80.4" r="4.5"><title>Almost certain: forecast 100%, observed 61% (169 forecasts)</title></circle><path class="rel-rest" d="M58.2 182.5L63.7 188.0L58.2 193.5L52.7 188.0Z"><title>Almost no chance, without that station: forecast 0%, observed 1% (11,688 forecasts)</title></path><path class="rel-rest" d="M78.5 170.1L84.0 175.6L78.5 181.1L73.0 175.6Z"><title>Very unlikely, without that station: forecast 11%, observed 8% (287 forecasts)</title></path><path class="rel-rest" d="M115.4 148.5L120.9 154.0L115.4 159.5L109.9 154.0Z"><title>Unlikely, without that station: forecast 32%, observed 20% (155 forecasts)</title></path><path class="rel-rest" d="M147.1 140.9L152.6 146.4L147.1 151.9L141.6 146.4Z"><title>Roughly even chance, without that station: forecast 50%, observed 24% (66 forecasts)</title></path><path class="rel-rest" d="M178.1 159.7L183.6 165.2L178.1 170.7L172.6 165.2Z"><title>Likely, without that station: forecast 67%, observed 14% (87 forecasts)</title></path><path class="rel-rest" d="M213.9 171.4L219.4 176.9L213.9 182.4L208.4 176.9Z"><title>Very likely, without that station: forecast 87%, observed 7% (41 forecasts)</title></path><path class="rel-rest" d="M236.7 101.3L242.2 106.8L236.7 112.3L231.2 106.8Z"><title>Almost certain, without that station: forecast 99%, observed 46% (39 forecasts)</title></path></svg>
+      <figcaption>Each dot is one likelihood band. The dashed line is where the forecast chance and the observed frequency
+        match. The hollow diamonds leave out Srinagar, which had 199 of the 435 events.</figcaption></figure>
+    <ul>
+      <li>Vis gave a chance of 45% or more in 462 forecasts. 154 were hits and 308 were false alarms.</li>
+      <li>It missed 281 of the 435 forecasts that an event followed. In 216 of them, on
+        13 station-days, it had given less than 5%.</li>
+      <li>The Brier skill score is −0.11, where 0 matches a forecast that always gives the average rate
+        (3.3%). Its 95% interval runs from −0.75 to +0.18. The sample therefore cannot settle whether the
+        forecast as a whole is worse than the average rate.</li>
+      <li>The band from 95 to 100% did better. Low visibility followed 60.9% of the time, in 169 forecasts at
+        2 stations on 19 station-days.</li>
+    </ul>
+
+    <h3>Calibration by station</h3>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Stations that had an event or a forecast of 45% or more, scrolls sideways"><table class="skill"><caption>Stations that had an event or a forecast of 45% or more</caption><thead><tr><th scope="col">Station</th><th scope="col">Forecasts</th><th scope="col">Station-days</th><th scope="col">Average chance</th><th scope="col">Observed</th><th scope="col">Event station-days</th><th scope="col">Forecasts of 45% or more</th><th scope="col">Of those, hits</th></tr></thead><tbody><tr><th scope="row">Srinagar</th><td>715</td><td>38</td><td>31.9%</td><td>27.8%</td><td>10</td><td>229</td><td>105</td></tr><tr><th scope="row">Vilnius</th><td>768</td><td>41</td><td>25.9%</td><td>11.7%</td><td>5</td><td>195</td><td>49</td></tr><tr><th scope="row">Islamabad</th><td>766</td><td>41</td><td>0.0%</td><td>9.9%</td><td>4</td><td>0</td><td>0</td></tr><tr><th scope="row">Mandalay</th><td>35</td><td>2</td><td>0.0%</td><td>100.0%</td><td>2</td><td>0</td><td>0</td></tr><tr><th scope="row">Kigali</th><td>767</td><td>41</td><td>0.0%</td><td>2.3%</td><td>1</td><td>0</td><td>0</td></tr><tr><th scope="row">Kaliningrad Khrabrovo</th><td>765</td><td>40</td><td>6.3%</td><td>2.2%</td><td>1</td><td>38</td><td>0</td></tr></tbody></table></div>
+    <p>The other 14 stations had no event and no forecast of 45% or more, in 9,262 forecasts.</p>
+
+    <h2>What failed</h2>
+    <ul>
+      <li><b>High chances were far too high.</b> At Vilnius, 49 of the 195 forecasts of 45% or more were followed by low
+        visibility. At Kaliningrad, 0 of 38 were.</li>
+      <li><b>Some places were never forecast.</b> Islamabad, Mandalay and Kigali had low visibility on
+        7 station-days, and Vis never gave them a chance of 45% or more.</li>
+      <li><b>The probable cause is the model field.</b> GEFS works at about 25 km and carries no smoke, dust or pollution in its
+        visibility, so it cannot show valley fog or winter smog well. The <a href="https://github.com/metacog-osint/vis/blob/main/research/visibility-fog.md" rel="noopener">fog and haze study</a>
+        gives this as an explanation to test.</li>
+    </ul>
+
+    <h2>What changed</h2>
+    <ul>
+      <li><b>A limit on the colour.</b> Since 6 December 2026 Vis shows visibility at most Yellow, whatever chance the model
+        gives (<a href="https://github.com/metacog-osint/vis/commit/0331341" rel="noopener">commit 0331341</a>). The chances are still stored and scored, and this page scores them without the limit.</li>
+      <li><b>A fog rule was tested and rejected.</b> It used dew point and wind from two models. With a dew-point gap of at most
+        1 °C and wind of at most 3 m/s, 93% of the days it flagged did not have low visibility (3,000 m or less) (<a href="https://github.com/metacog-osint/vis/commit/6cd6fd7" rel="noopener">commit 6cd6fd7</a>).</li>
+      <li><b>A haze term was tested and rejected.</b> It used forecasts of fine-particle pollution. For visibility of 3,000 m or less, skill rose from
+        −0.12 to +0.12 over 19 stations. Without Srinagar and Islamabad it did not improve, at −0.26 before and after
+        (<a href="https://github.com/metacog-osint/vis/commit/43196e9" rel="noopener">commit 43196e9</a>).</li>
+    </ul>
+
+    <h2>Limits</h2>
+    <ul>
+      <li>The sample is 41 days of one season, with 23 event station-days at 6 stations.</li>
+      <li>Spells of fog last several days. The intervals redraw days one at a time, so the true intervals are wider.</li>
+      <li>Mandalay reports for part of the day only. A quiet day there cannot be settled and a foggy day can, so all 35 of its
+        settled forecasts are events, out of 789 stored.</li>
+      <li>11 of the 31 points have no usable reports, so nothing is known about the forecast there.</li>
+    </ul>
+
+    <h2>Order of rule and result</h2>
+    <p>The 1,000 m limit is in the repository’s <a href="https://github.com/metacog-osint/vis/commit/7c597e2" rel="noopener">first commit</a>, dated 4 November 2026. The two-step rule is in a
+      <a href="https://github.com/metacog-osint/vis/commit/0251cec" rel="noopener">commit dated 16 November</a>. Both came before the first scored forecast, on 19 November. The scoring rule reached GitHub
+      with the <a href="https://github.com/metacog-osint/vis/commit/4a5a9b8" rel="noopener">first five days of scores</a> on 24 November, so it was not published before those results. The limit at Yellow
+      followed the scores to 5 December. The definitions of hit, false alarm and miss were written for this page, after the results were known.</p>
+
+    <h2>Reproduce the tables</h2>
+    <p>Run <code>python tools/eval_visibility.py</code> in the <a href="https://github.com/metacog-osint/vis" rel="noopener">repository</a>. It needs Python and no other package. It reads the
+      first 36,828 lines of <a href="https://github.com/metacog-osint/vis/blob/main/history/verify/pairs.jsonl" rel="noopener">pairs.jsonl</a> and the first 6,045 lines of
+      <a href="https://github.com/metacog-osint/vis/blob/main/history/verify/observed.jsonl" rel="noopener">observed.jsonl</a>, prints both tables and compares them with
+      <a href="https://github.com/metacog-osint/vis/blob/main/research/visibility-evaluation/results.json" rel="noopener">results.json</a>. The scores for every hazard, updated with
+      each build, are in <a href="./#skill">Measured skill</a>.</p>
+    <p class="eval-note">These are forecasts with indicative thresholds. They are not official and not for flight planning.</p>
+  </main>
+  <script src="tic-nav.js" data-current="vis" defer data-health="on"></script>
+  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "b57ed2949a6842e5a45837b0b6f8aef2", "spa": false}'></script>
+</body>
+</html>

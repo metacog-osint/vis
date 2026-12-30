@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "doctrine" / "kit" / "python"))
 sys.path.insert(0, str(ROOT / "tests"))
 import build_site  # noqa: E402
+import eval_visibility  # noqa: E402
 import feed_v2  # noqa: E402
 import forecast  # noqa: E402
 import locations  # noqa: E402
@@ -249,12 +250,52 @@ class MissingModelDataTests(unittest.TestCase):
         self.assertTrue(any(d["id"].endswith(f":zone:{points[1]['id']}") for d in fc["dropped"]), fc["dropped"])
 
 
+class EvaluationPageTests(unittest.TestCase):
+    """site/visibility-evaluation.html shows what tools/eval_visibility.py computes from the public stores."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.saved = json.loads(eval_visibility.RESULTS.read_text(encoding="utf-8"))
+        cls.html = eval_visibility.PAGE.read_text(encoding="utf-8")
+
+    def test_the_command_still_gives_the_saved_figures(self):
+        # Fails if a stored line changes or a change to the scoring code moves a published figure.
+        self.assertEqual(eval_visibility.compute(), self.saved)
+
+    def test_the_page_is_the_saved_figures(self):
+        self.assertEqual(eval_visibility.page(self.saved), self.html)
+        for row in eval_visibility.result_rows(self.saved) + eval_visibility.station_rows(self.saved):
+            for value in row:
+                self.assertIn(f">{value}<", self.html)
+
+    def test_the_counts_add_up(self):
+        r = self.saved
+        n = lambda k: r[k]["forecasts"]  # noqa: E731
+        self.assertEqual(n("hits") + n("false_alarms"), n("warnings"))
+        self.assertEqual(n("hits") + n("misses"), n("events"))
+        self.assertEqual(sum(b["n"] for b in r["score"]["reliability"]), n("resolved"))
+        self.assertEqual(sum(b["events"] for b in r["score"]["reliability"]), n("events"))
+        self.assertEqual(sum(s["forecasts"] for s in r["by_station"]) + r["other_stations"]["forecasts"], n("resolved"))
+        self.assertEqual(sum(s["events"] for s in r["by_station"]), n("events"))
+        self.assertEqual(sum(s["hits"] for s in r["by_station"]), n("hits"))
+
+    def test_the_page_meets_the_sites_rules_and_is_linked(self):
+        self.assertNotIn("style=", self.html)                     # the CSP allows no inline style or script
+        self.assertNotRegex(self.html, r"<script(?![^>]*\bsrc=)")
+        for ref in re.findall(r'(?:href|src)="([^"#:]+)"', self.html):
+            if ref != "./" and not ref.startswith("./#"):
+                self.assertTrue((ROOT / "site" / ref).exists(), ref)
+        self.assertIn(eval_visibility.URL + "</loc>", (ROOT / "site" / "sitemap.xml").read_text(encoding="utf-8"))
+        self.assertIn(eval_visibility.URL, (ROOT / "README.md").read_text(encoding="utf-8"))
+        self.assertIn('href="visibility-evaluation.html"', (ROOT / "tools" / "build_site.py").read_text(encoding="utf-8"))
+
+
 class PageFaultTests(unittest.TestCase):
     """Faults a reader could see on the page: small text, a blank tail on a phone, HTML codes shown as text."""
 
     def sheets(self):
         return {"style.css": build_site.STYLE_CSS,
-                **{n: (ROOT / "site" / n).read_text(encoding="utf-8") for n in ("swx.css", "locdetail.css")}}
+                **{n: (ROOT / "site" / n).read_text(encoding="utf-8") for n in ("swx.css", "locdetail.css", "eval.css")}}
 
     def test_no_rule_sets_text_under_12_px(self):
         for name, css in self.sheets().items():

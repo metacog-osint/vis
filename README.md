@@ -16,7 +16,8 @@ ended. The result to know first is a poor one. From 19 November to 29 December 2
 13,078 forecasts, where 0 matches that average rate. The 95% interval runs from -0.75 to +0.18, because low visibility
 came on only 23 station-days. When Vis gave a chance of 80 to 95%, low visibility followed
 16% of the time, in 82 forecasts at 3 stations on 25 station-days. Vis therefore never shows a visibility
-forecast above Yellow.
+forecast above Yellow. The [evaluation page](https://vis.theintelligence.company/visibility-evaluation) gives the counts by
+station, the misses and the two repairs that were tested, and `python tools/eval_visibility.py` rebuilds its tables.
 
 The current scores for every hazard are in [Measured skill](https://vis.theintelligence.company/#skill) on the site, and
 the method is in [doctrine/method.md](doctrine/method.md). `python tools/verify.py score` recomputes them from

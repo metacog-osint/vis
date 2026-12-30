@@ -1,0 +1,328 @@
+{
+ "schema": "vis-evaluation/1",
+ "hazard": "vis",
+ "level": "red",
+ "threshold_m": 1000,
+ "warning_at": 0.45,
+ "first_day": "2026-11-19",
+ "last_day": "2026-12-29",
+ "days": 41,
+ "source": {
+  "pairs_lines": 36828,
+  "pairs_sha256": "5a6f131cb5a7ef5070ca7e07acae76be08a02df3c78d54bb8a720aa951a6b352",
+  "observed_lines": 6045,
+  "observed_sha256": "6e81ce71017401a60e298b1827b73febcbcf155382fdc5fd8de6013f728c77c2"
+ },
+ "points": 31,
+ "stations": 20,
+ "stored": 24459,
+ "resolved": {
+  "forecasts": 13078,
+  "station_days": 714
+ },
+ "events": {
+  "forecasts": 435,
+  "station_days": 23
+ },
+ "warnings": {
+  "forecasts": 462,
+  "station_days": 39
+ },
+ "hits": {
+  "forecasts": 154,
+  "station_days": 10
+ },
+ "false_alarms": {
+  "forecasts": 308,
+  "station_days": 33
+ },
+ "misses": {
+  "forecasts": 281,
+  "station_days": 20
+ },
+ "misses_under_5_percent": {
+  "forecasts": 216,
+  "station_days": 13
+ },
+ "score": {
+  "n": 13078,
+  "events": 435,
+  "points": 20,
+  "points_with_events": 6,
+  "station_days": 714,
+  "station_days_with_events": 23,
+  "brier": 0.0356,
+  "base_rate": 0.0333,
+  "brier_skill_vs_sample_climatology": -0.106,
+  "brier_skill_vs_station_base_rates": -0.427,
+  "readable": true,
+  "note": null,
+  "reliability": [
+   {
+    "band": "Almost no chance",
+    "n": 12053,
+    "mean_p": 0.001,
+    "observed": 0.018,
+    "events": 216,
+    "stations": 20,
+    "station_days": 696,
+    "observed_interval": [
+     0.009,
+     0.027
+    ]
+   },
+   {
+    "band": "Very unlikely",
+    "n": 349,
+    "mean_p": 0.117,
+    "observed": 0.074,
+    "events": 26,
+    "stations": 4,
+    "station_days": 73,
+    "observed_interval": [
+     0.003,
+     0.181
+    ]
+   },
+   {
+    "band": "Unlikely",
+    "n": 214,
+    "mean_p": 0.32,
+    "observed": 0.182,
+    "events": 39,
+    "stations": 4,
+    "station_days": 47,
+    "observed_interval": [
+     0.027,
+     0.356
+    ]
+   },
+   {
+    "band": "Roughly even chance",
+    "n": 94,
+    "mean_p": 0.496,
+    "observed": 0.223,
+    "events": 21,
+    "stations": 3,
+    "station_days": 31,
+    "observed_interval": [
+     0.011,
+     0.431
+    ]
+   },
+   {
+    "band": "Likely",
+    "n": 117,
+    "mean_p": 0.674,
+    "observed": 0.145,
+    "events": 17,
+    "stations": 3,
+    "station_days": 29,
+    "observed_interval": [
+     0.026,
+     0.327
+    ]
+   },
+   {
+    "band": "Very likely",
+    "n": 82,
+    "mean_p": 0.868,
+    "observed": 0.159,
+    "events": 13,
+    "stations": 3,
+    "station_days": 25,
+    "observed_interval": [
+     0.031,
+     0.353
+    ]
+   },
+   {
+    "band": "Almost certain",
+    "n": 169,
+    "mean_p": 0.995,
+    "observed": 0.609,
+    "events": 103,
+    "stations": 2,
+    "station_days": 19,
+    "observed_interval": [
+     0.316,
+     0.831
+    ]
+   }
+  ],
+  "interval": {
+   "level": 0.95,
+   "method": "whole UTC days resampled with replacement",
+   "days": 41,
+   "draws": 1000,
+   "skill_vs_sample_climatology": [
+    -0.752,
+    0.177
+   ],
+   "skill_vs_station_base_rates": [
+    -1.303,
+    -0.098
+   ]
+  },
+  "without_top_station": {
+   "station_left_out": "06_India_Pakistan",
+   "its_events": 199,
+   "n": 12363,
+   "events": 236,
+   "station_days": 676,
+   "brier_skill_vs_sample_climatology": -0.22,
+   "brier_skill_vs_station_base_rates": -0.55,
+   "reliability": [
+    {
+     "band": "Almost no chance",
+     "n": 11688,
+     "mean_p": 0.001,
+     "observed": 0.011,
+     "events": 133,
+     "stations": 19,
+     "station_days": 665
+    },
+    {
+     "band": "Very unlikely",
+     "n": 287,
+     "mean_p": 0.114,
+     "observed": 0.08,
+     "events": 23,
+     "stations": 3,
+     "station_days": 59
+    },
+    {
+     "band": "Unlikely",
+     "n": 155,
+     "mean_p": 0.319,
+     "observed": 0.2,
+     "events": 31,
+     "stations": 3,
+     "station_days": 33
+    },
+    {
+     "band": "Roughly even chance",
+     "n": 66,
+     "mean_p": 0.495,
+     "observed": 0.242,
+     "events": 16,
+     "stations": 2,
+     "station_days": 20
+    },
+    {
+     "band": "Likely",
+     "n": 87,
+     "mean_p": 0.667,
+     "observed": 0.138,
+     "events": 12,
+     "stations": 2,
+     "station_days": 19
+    },
+    {
+     "band": "Very likely",
+     "n": 41,
+     "mean_p": 0.866,
+     "observed": 0.073,
+     "events": 3,
+     "stations": 2,
+     "station_days": 15
+    },
+    {
+     "band": "Almost certain",
+     "n": 39,
+     "mean_p": 0.993,
+     "observed": 0.462,
+     "events": 18,
+     "stations": 1,
+     "station_days": 8
+    }
+   ]
+  }
+ },
+ "by_station": [
+  {
+   "station": "Srinagar",
+   "forecasts": 715,
+   "station_days": 38,
+   "forecasts_stored": 789,
+   "mean_p": 0.319,
+   "observed": 0.278,
+   "events": 199,
+   "event_station_days": 10,
+   "warnings": 229,
+   "warning_station_days": 17,
+   "hits": 105
+  },
+  {
+   "station": "Vilnius",
+   "forecasts": 768,
+   "station_days": 41,
+   "forecasts_stored": 789,
+   "mean_p": 0.259,
+   "observed": 0.117,
+   "events": 90,
+   "event_station_days": 5,
+   "warnings": 195,
+   "warning_station_days": 18,
+   "hits": 49
+  },
+  {
+   "station": "Islamabad",
+   "forecasts": 766,
+   "station_days": 41,
+   "forecasts_stored": 789,
+   "mean_p": 0.0,
+   "observed": 0.099,
+   "events": 76,
+   "event_station_days": 4,
+   "warnings": 0,
+   "warning_station_days": 0,
+   "hits": 0
+  },
+  {
+   "station": "Mandalay",
+   "forecasts": 35,
+   "station_days": 2,
+   "forecasts_stored": 789,
+   "mean_p": 0.0,
+   "observed": 1.0,
+   "events": 35,
+   "event_station_days": 2,
+   "warnings": 0,
+   "warning_station_days": 0,
+   "hits": 0
+  },
+  {
+   "station": "Kigali",
+   "forecasts": 767,
+   "station_days": 41,
+   "forecasts_stored": 789,
+   "mean_p": 0.0,
+   "observed": 0.023,
+   "events": 18,
+   "event_station_days": 1,
+   "warnings": 0,
+   "warning_station_days": 0,
+   "hits": 0
+  },
+  {
+   "station": "Kaliningrad Khrabrovo",
+   "forecasts": 765,
+   "station_days": 40,
+   "forecasts_stored": 789,
+   "mean_p": 0.063,
+   "observed": 0.022,
+   "events": 17,
+   "event_station_days": 1,
+   "warnings": 38,
+   "warning_station_days": 4,
+   "hits": 0
+  }
+ ],
+ "other_stations": {
+  "stations": 14,
+  "forecasts": 9262,
+  "station_days": 511,
+  "highest_p": 0.226
+ }
+}
