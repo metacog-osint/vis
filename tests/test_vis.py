@@ -793,6 +793,88 @@ class VerifyTests(unittest.TestCase):
         self.assertLess(cell["brier_skill_vs_station_base_rates"], 0)
         self.assertIn("Skill vs each station", build_site.verification_html(verify.score(rows)))
 
+    @staticmethod
+    def _rows(spec, hazard="vis", level="red"):
+        """Rows from (zone, day, probability, outcome, copies): the copies are model runs for one station-day."""
+        return [{"forecast": f"f{z}{d}{k}", "run": f"r{d}-{k}", "generated_at": "2026-11-20T08:00:00Z", "zone": z, "day": d,
+                 "lead_days": 1, "hazard": hazard, "level": level, "p": p, "outcome": o, "why": None,
+                 "threshold": 1000.0, "unit": "m"} for z, d, p, o, n in spec for k in range(n)]
+
+    def _clustered(self):
+        # Station A holds most events and is forecast well; B and C are forecast at 0.9 and seldom see the event.
+        spec = [("07_Russia_NATO-EYVI", f"2026-12-{d:02d}", 0.9, 1, 2) for d in range(1, 11)]
+        spec += [("02_Taiwan_Strait", f"2026-12-{d:02d}", 0.9, int(d <= 2), 2) for d in range(1, 21)]
+        spec += [("03_Korea_Peninsula", f"2026-12-{d:02d}", 0.0, int(d == 1), 2) for d in range(1, 21)]
+        return self._rows(spec)
+
+    def _cell(self, rows):
+        return next(c for c in verify.score(rows)["scores"]
+                    if (c["hazard"], c["level"], c["lead_days"]) == ("vis", "red", "all"))
+
+    def test_rows_and_bands_count_stations_and_station_days(self):
+        c = self._cell(self._clustered())
+        self.assertEqual((c["n"], c["station_days"], c["station_days_with_events"]), (100, 50, 13))
+        b = {x["band"]: x for x in c["reliability"]}["Very likely"]
+        self.assertEqual((b["n"], b["events"], b["stations"], b["station_days"], b["observed"]), (60, 24, 2, 30, 0.4))
+
+    def test_the_split_leaves_out_the_station_with_most_events(self):
+        c = self._cell(self._clustered())
+        w = c["without_top_station"]
+        self.assertEqual((w["station_left_out"], w["its_events"], w["n"], w["events"], w["station_days"]),
+                         ("07_Russia_NATO-EYVI", 20, 80, 6, 40))
+        b = {x["band"]: x for x in w["reliability"]}["Very likely"]
+        self.assertEqual((b["n"], b["observed"], b["station_days"]), (40, 0.1, 20))
+        rest = self._cell([r for r in self._clustered() if r["zone"] != "07_Russia_NATO-EYVI"])
+        self.assertEqual(w["brier_skill_vs_sample_climatology"], rest["brier_skill_vs_sample_climatology"])
+
+    def test_the_interval_redraws_whole_days_and_repeats(self):
+        rows = self._clustered()
+        c = self._cell(rows)
+        iv = c["interval"]
+        self.assertEqual((iv["level"], iv["days"]), (0.95, 20))
+        lo, hi = iv["skill_vs_sample_climatology"]
+        self.assertLess(lo, c["brier_skill_vs_sample_climatology"])
+        self.assertGreater(hi, c["brier_skill_vs_sample_climatology"])
+        self.assertEqual(iv, self._cell(list(reversed(rows)))["interval"])        # same stores, same interval
+        # More runs of the same days add forecasts and no evidence: the interval stays as wide.
+        more = verify.skill_interval([r for r in rows for _ in range(5)])
+        self.assertEqual(more["skill_vs_sample_climatology"], iv["skill_vs_sample_climatology"])
+        self.assertIsNone(verify.skill_interval([r for r in rows if r["day"] == "2026-12-01"]))   # one day: none
+
+    def test_only_readable_rows_carry_the_interval_and_the_split(self):
+        for c in verify.score(self._clustered())["scores"]:
+            self.assertEqual("interval" in c, c["readable"])
+            self.assertEqual("without_top_station" in c, c["readable"])
+
+    def test_the_card_states_the_result_with_its_counts_and_folds_the_empty_rows(self):
+        doc = verify.score(self._clustered() + self._rows([("02_Taiwan_Strait", "2026-12-01", 0.0, 0, 3)], "wind", "amber"))
+        html = build_site.verification_html(doc)
+        c = self._cell(self._clustered())
+        result = html[html.index("skill-result"):html.index("</ul>")]
+        self.assertIn("Visibility at or below 1,000 m.", result)
+        self.assertIn("40% of the time, in 60 forecasts at 2 stations on 30 station-days", result)
+        self.assertIn("research/visibility-fog.md", result)
+        self.assertIn("no event has tested these forecasts (3 for wind)", result)
+        self.assertIn("worse than giving every day" if c["brier_skill_vs_sample_climatology"] < 0 else "better than giving", result)
+        self.assertIn("Diamonds leave out Vilnius, which had 20 of the 26 events", html)
+        self.assertEqual(html.count('class="rel-rest"'), 2)
+        self.assertIn("rows with no observed event</summary>", html)
+        self.assertLess(html.index("skill-result"), html.index("How the forecasts are scored</summary>"))
+        self.assertNotIn("style=", html)
+
+    def test_the_result_follows_the_figures(self):
+        good = self._rows([(z, f"2026-12-{d:02d}", 0.9 if d <= 5 else 0.05, int(d <= 5), 1)
+                           for z in ("A", "B", "C") for d in range(1, 36)])
+        html = build_site.verification_html(verify.score(good))
+        self.assertIn("scored better than giving every day the average rate", html)
+        self.assertNotIn("worse than giving every day", html)
+        # Scores kept from an older build have no counts, split or interval: the card still draws.
+        old = {"rules": {}, "scores": [{"hazard": "vis", "level": "red", "lead_days": "all", "threshold": 1000.0, "unit": "m",
+                                        "n": 400, "events": 20, "points": 9, "points_with_events": 4, "brier": 0.05,
+                                        "brier_skill_vs_sample_climatology": -0.1, "readable": True, "reliability": [
+                                            {"band": "Very likely", "n": 25, "mean_p": 0.87, "observed": 0.1}]}]}
+        self.assertIn("(skill −0.10)", build_site.verification_html(old))
+
 
 GIBS_CAPS = b"""<?xml version="1.0" encoding="UTF-8"?>
 <Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" version="1.0.0">
@@ -1101,7 +1183,7 @@ class WxMapTests(unittest.TestCase):
         # No readable row: no chart and no heading.
         none = build_site.verification_html({"rules": {}, "scores": [{**row, "readable": False}]})
         self.assertNotIn("rel-svg", none)
-        self.assertNotIn("rel-head", none)
+        self.assertNotIn(">Reliability</h3>", none)
         self.assertEqual(build_site.reliability_svg({**row, "reliability": []}), "")
 
     def test_reliability_chart_styles_are_in_the_stylesheet(self):

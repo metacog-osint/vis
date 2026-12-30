@@ -11,9 +11,10 @@ and publishes the scores, including the ones that show a forecast failing.
 ## How good the forecasts are
 
 Vis stores each forecast when it is made and compares it with the airfield's own reports (METARs) once the day has
-ended. The clearest result so far is a failure. From 19 November to 29 December 2026, Vis's forecasts of visibility at or below
+ended. The result to know first is a poor one. From 19 November to 29 December 2026, Vis's forecasts of visibility at or below
 1,000 m scored worse than giving every day the average rate for those weeks. Their Brier skill score was -0.11 over
-13,078 forecasts, where 0 matches that average rate. When Vis gave a chance of 80 to 95%, low visibility followed
+13,078 forecasts, where 0 matches that average rate. The 95% interval runs from -0.75 to +0.18, because low visibility
+came on only 23 station-days. When Vis gave a chance of 80 to 95%, low visibility followed
 16% of the time, in 82 forecasts at 3 stations on 25 station-days. Vis therefore never shows a visibility
 forecast above Yellow.
 
