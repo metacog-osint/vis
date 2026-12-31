@@ -349,6 +349,14 @@ def member_hits_day(h, m_slice, m2_slice=None, native=None, own=None):
     return _steps_run(fa, native, own) >= min_s, _steps_run(fr, native, own) >= min_s, stat
 
 
+def has_pairs(m_slice, m2_slice, own=None):
+    """Whether one member has both values of a joint hazard at any hour of the window. Without a pair the member says
+    nothing about the hazard, which is not a forecast of zero, so it is left out of the count."""
+    own = len(m_slice) if own is None else own
+    return m2_slice is not None and any(a is not None and b is not None
+                                        for a, b in zip(m_slice[:own], m2_slice[:own]))
+
+
 def _native(times):
     return [int(t[11:13]) % NATIVE_STEP_HOURS == 0 for t in times]
 
@@ -415,14 +423,11 @@ def _score_window(zone_models, times, day_str, i0, i1, model_ids=None):
         for m_idx, zm in enumerate(zone_models):
             pm = {"members": 0, "amber_hits": 0, "red_hits": 0}
             members = member_series(zm["hourly"], h["var"])
-            if members:
-                models_contributing.add(m_idx)
-                hazard_models.add(m_idx)
             with_members = member_series(zm["hourly"], h["with"]["var"]) if h["agg"] == "joint" else None
             for k, m in enumerate(members):
                 m2 = with_members[k][i0:i2] if (with_members and k < len(with_members)) else None
                 ah, rh, sval = member_hits_day(h, m[i0:i2], m2, native_all[i0:i2], own=i1 - i0)
-                if h["agg"] == "joint" and m2 is None:
+                if h["agg"] == "joint" and not has_pairs(m[i0:i2], m2, own=i1 - i0):
                     continue
                 if sval is None and h["agg"] != "joint":
                     continue
@@ -436,8 +441,10 @@ def _score_window(zone_models, times, day_str, i0, i1, model_ids=None):
                     pm["red_hits"] += 1
                 if sval is not None:
                     stat_vals.append(sval)
-            if pm["members"]:
+            if pm["members"]:   # a model counts only for a window in which it sent values
                 per_model[model_ids[m_idx]] = pm
+                models_contributing.add(m_idx)
+                hazard_models.add(m_idx)
         if total == 0:
             continue
         # Each model weighs the same, whatever its member count (16 Nov 2026; pooled by count, ECMWF's

@@ -17,6 +17,7 @@ The same service's TAFs (`fetch_tafs()`, one call for every station) feed the po
 """
 import argparse
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -72,6 +73,36 @@ def norm(rec):
 
 def _num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+# The wind group of a report: direction (or VRB, or slashes), mean speed, gust, unit. A speed has two digits, or three
+# from 100 up, so "170047KT" (HAAB, 20 Nov 2026) is garbled and cannot be read.
+WIND_RE = re.compile(r"^(\d{3}|VRB|///)P?(\d{2}|[1-9]\d{2})(?:G(?:P?(\d{2}|[1-9]\d{2})|//))?(KT|MPS|KMH)$")
+TREND_RE = re.compile(r" (?:RMK|TEMPO|BECMG|NOSIG|PROB\d\d|FM\d{6}|INTER)\b")
+WIND_TO_KT = {"KT": 1.0, "MPS": 1 / 0.514444, "KMH": 1 / 1.852}
+MAX_WIND_KT = 250   # above the strongest surface gust on record (220 kt, Barrow Island, 1996): a garbled group
+
+
+def wind(rep):
+    """{"dir", "kt", "gust"} as the report's own text gives them, in knots, each None when it cannot be read.
+
+    AWC's decoded fields are used only when a report has no raw text. They can be wrong where the text is right: with
+    the malformed time group of "METAR HAAB 1908000 07005KT" (19 Nov 2026) AWC decoded 80 kt, and the report says 5.
+    A wind group that cannot be read, or one above MAX_WIND_KT, is missing and is never filled from the decoded value."""
+    raw = rep.get("raw")
+    if not raw:
+        return {"dir": rep.get("wdir"), "kt": _num(rep.get("wspd_kt")), "gust": _num(rep.get("wgst_kt"))}
+    none = {"dir": None, "kt": None, "gust": None}
+    for token in TREND_RE.split(raw)[0].split():
+        m = WIND_RE.match(token)
+        if not m:
+            continue
+        k = WIND_TO_KT[m[4]]
+        kt, gust = float(m[2]) * k, float(m[3]) * k if m[3] else None
+        if max(kt, gust or 0) > MAX_WIND_KT:
+            return none
+        return {"dir": "VRB" if m[1] == "VRB" else None if m[1] == "///" else int(m[1]), "kt": kt, "gust": gust}
+    return none
 
 
 def key(r):
