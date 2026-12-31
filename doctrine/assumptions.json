@@ -11,13 +11,13 @@
       "id": "VS-ASM-2",
       "statement": "Raw multi-model ensemble member fractions across 82 members (31 NOAA GEFS + 51 ECMWF IFS) provide usable probability estimates for ICD 203 bands prior to post-processing calibration.",
       "status": "untested",
-      "test": "Resolve 90 days of Vis forecasts in Verdict against ICAO METAR/SYNOP observations and check Murphy reliability per probability bin."
+      "test": "Resolve 90 days of Vis forecasts against METARs and check reliability in each probability band. Scores so far cover 19 Nov to 29 Dec 2026. They count against the assumption for visibility: chances of 80 to 95% of visibility at or below 1,000 m came true 15.9% of the time (82 forecasts, 3 stations). Wind, heat and cold have had no observed event, so they do not test it."
     },
     {
       "id": "VS-ASM-3",
-      "statement": "Requiring at least 3 hours in a UTC day for wind, low cloud cover, visibility, heat and cold (and 2 hours for freezing rain) filters out brief convective gusts that do not close an operational window.",
+      "statement": "Requiring two consecutive 3-hourly model steps for wind, low cloud cover, low ceiling, visibility, heat, cold and freezing rain filters out brief spells that do not close an operational window. Thunderstorms need one step.",
       "status": "holds",
-      "test": "Check false-alarm rate of 1-hour vs 3-hour duration rules against aviation METAR flight-category reductions."
+      "test": "Compare the false-alarm rate of a one-step and a two-step rule against METARs."
     }
   ]
 }

@@ -461,7 +461,7 @@ class VisTests(unittest.TestCase):
         # Three day rows from 08:00 are 64 hours; with the fourth day's first 8 hours the window is the 72 it names.
         self.assertEqual((p["event_start"], p["event_end"]), ("2026-11-01T08:00:00Z", "2026-11-04T07:59:59Z"))
         self.assertEqual(p["valid_until"], p["event_end"])
-        self.assertEqual(p["method_version"], "vis-ensemble-1.3")
+        self.assertEqual(p["method_version"], "vis-ensemble-1.4")
         # A gale on the fourth day's 03Z and 06Z steps is inside the window and drives the item.
         p = item(doc(self._gusts(_synthetic_model(hours=168, members=4, gust=25.0), (75, 78))))
         self.assertEqual((p["measures"]["stoplight_72h"], p["measures"]["driver_day"], p["measures"]["driver_day_until"],
@@ -492,6 +492,78 @@ class VisTests(unittest.TestCase):
         self.assertEqual(doc["zones"][0]["days"][0]["hazards"]["vis"]["models"], 1)
         z0 = feed_v2.build_feed(doc)["features"][1]["properties"]
         self.assertEqual((z0["measures"]["driver_hazard"], z0["measures"]["models_for_hazard"]), ("vis", 1))
+
+    def _two_models(self, gefs_hits, ecmwf_hits):
+        """The feed item of a point where these numbers of GEFS (31) and ECMWF (51) members reach storm conditions."""
+        def model(members, hits):
+            m = _synthetic_model(hours=72, members=members, gust=20.0, cloud=0.0, rain=0.9, cape=0.0)
+            for k in range(1, hits + 1):
+                m["hourly"][f"cape_member{k:02d}"] = [1500.0] * 72
+                m["hourly"][f"precipitation_member{k:02d}"] = [1.0] * 72
+            return m
+        zones = forecast.load_zones()[:1]
+        doc = forecast.build_forecast_doc(zones, {"ncep_gefs025": [model(31, gefs_hits)],
+                                                  "ecmwf_ifs025": [model(51, ecmwf_hits)]}, days=3,
+                                          generated_at="2026-10-31T18:00:00Z")
+        fc = feed_v2.build_feed(doc)
+        self.assertEqual(fc["dropped"], [])
+        self.assertEqual([e for e in contract.check(fc["features"][1], registers.ids(ROOT / "doctrine"))
+                          if e[1] == "error"], [])
+        return fc["features"][1]["properties"]
+
+    def test_models_more_than_35_points_apart_contradict_each_other(self):
+        # The shares of the forecast for Goma on 3 Jan 2027: GEFS 65%, ECMWF 18%.
+        apart = self._two_models(20, 9)
+        self.assertEqual(apart["measures"]["driver_hazard"], "tstorm")
+        self.assertEqual(apart["measures"]["model_spread_pts"], 46.9)
+        self.assertEqual((apart["confidence_basis"]["factors"]["contradicted"], apart["confidence"]), (True, "low"))
+        self.assertIn("GEFS 65% and ECMWF 18%", apart["alternatives"][1]["hypothesis"])
+        self.assertIn("47 percentage points apart", apart["summary"])
+        close = self._two_models(20, 20)   # 65% and 39%
+        self.assertEqual(close["measures"]["model_spread_pts"], 25.3)
+        self.assertEqual((close["confidence_basis"]["factors"]["contradicted"], close["confidence"]), (False, "moderate"))
+        self.assertNotIn("percentage points apart", close["summary"])
+        self.assertNotEqual(apart["alternatives"], close["alternatives"])
+        # Exactly 35 points is not above the line (0.65 - 0.30 is 0.35000000000000003 in floating point).
+        exact = {"by_model": {"a": {"members": 20, "amber_hits": 13}, "b": {"members": 20, "amber_hits": 6}}}
+        self.assertEqual(feed_v2.model_spread(exact, "amber"), 35.0)
+
+    def test_alternatives_name_the_opposite_outcome_and_the_right_side_of_the_line(self):
+        hz = {h["id"]: h for h in forecast.HAZARDS}
+        one = {"by_model": {"ncep_gefs025": {"members": 31, "amber_hits": 26, "red_hits": 0}}}
+        low = feed_v2.alternatives(hz["ceiling"], "amber", one, 0.84, "UKOO", "2027-01-02")
+        self.assertIn("does not reach the amber threshold", low[0]["hypothesis"])
+        self.assertIn("a 16% chance", low[0]["hypothesis"])
+        self.assertIn("METARs at UKOO do not report a ceiling", low[0]["tell_apart"])
+        self.assertIn("on two consecutive 3-hourly steps on 2027-01-02 UTC", low[0]["tell_apart"])
+        self.assertIn("GEFS is wrong", low[1]["hypothesis"])
+        # Low cloud cover is not scored, so its item points to no score.
+        self.assertNotIn("skill", feed_v2.alternatives(hz["lowcloud"], "amber", one, 0.84, "UKOO", "2027-01-02")[1]["tell_apart"])
+        quiet = feed_v2.alternatives(hz["wind"], "amber", one, 0.01, "UKOO", "2027-01-02")
+        self.assertIn("Strong wind reaches the amber threshold", quiet[0]["hypothesis"])
+        self.assertIn("a 1% chance", quiet[0]["hypothesis"])
+        self.assertIsNone(feed_v2.model_spread(one, "amber"))
+        self.assertEqual([feed_v2.alternatives_rejected(*a) for a in ((0.84, None), (0.99, None), (0.5, 10.0), (0.99, 10.0), (0.4, 47.0))],
+                         [0, 1, 1, 2, 0])
+        self.assertEqual((feed_v2.assumption_status("vis"), feed_v2.assumption_status("wind")), ("strained", "untested"))
+
+    def test_a_model_without_paired_values_is_left_out_and_never_a_zero(self):
+        # GEFS has storms in every member; ECMWF sends CAPE and no precipitation for the day.
+        gefs = _synthetic_model(hours=24, members=4, cape=1500.0, rain=1.0)
+        ecmwf = _synthetic_model(hours=24, members=8, cape=1500.0, rain=1.0)
+        for m in range(1, 9):
+            ecmwf["hourly"][f"precipitation_member{m:02d}"] = [None] * 23 + [1.0]   # one hour, so the series exists
+            ecmwf["hourly"][f"cape_member{m:02d}"] = [1500.0] * 23 + [None]
+        day = forecast.score_zone_days([gefs, ecmwf], days=1, model_ids=["ncep_gefs025", "ecmwf_ifs025"])[0]
+        ts = day["hazards"]["tstorm"]
+        self.assertEqual((ts["p_amber"], ts["members"], ts["models"], list(ts["by_model"])), (1.0, 4, 1, ["ncep_gefs025"]))
+        self.assertEqual(day["hazards"]["wind"]["models"], 2)
+        # A model whose series ends before the day supplies nothing for it, so it is not a second line of evidence.
+        short = _synthetic_model(hours=48, members=4, gust=70.0)
+        for m in range(1, 5):
+            short["hourly"][f"wind_gusts_10m_member{m:02d}"][24:] = [None] * 24
+        days = forecast.score_zone_days([_synthetic_model(hours=48, members=4, gust=70.0), short], days=2)
+        self.assertEqual([d["hazards"]["wind"]["models"] for d in days], [2, 1])
 
     def test_page_carries_the_house_layer(self):
         html = build_site.INDEX_HTML
@@ -658,8 +730,10 @@ class VerifyTests(unittest.TestCase):
     @staticmethod
     def rep(t, **kw):
         r = {"icao": "TEST", "obs_time": t, "type": "METAR", "temp_c": 10, "wspd_kt": 5, "wgst_kt": None,
-             "visib": "6+", "raw": "METAR TEST 000000Z 00005KT 9999 FEW030 10/05 Q1015"}
+             "visib": "6+"}
         r.update(kw)
+        gust = "" if r["wgst_kt"] is None else f"G{r['wgst_kt']:02d}"   # the raw text and the decoded wind agree
+        r.setdefault("raw", f"METAR TEST 000000Z 000{r['wspd_kt'] or 0:02d}{gust}KT 9999 FEW030 10/05 Q1015")
         return r
 
     def test_store_is_append_only_and_never_duplicates(self):
@@ -680,6 +754,22 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(verify.visib_m(self.rep("x", raw="METAR X 200230Z 00000KT 9999 NSC 10/05 Q1015")), 10000.0)
         self.assertEqual(verify.visib_m(self.rep("x", raw="METAR X 200230Z 00000KT CAVOK 10/05 Q1015")), 10000.0)
         self.assertAlmostEqual(verify.visib_m(self.rep("x", visib="1 1/2", raw="METAR KXXX 200230Z 00000KT 1 1/2SM BR")), 1.5 * verify.SM_M)
+
+    def test_wind_is_read_from_the_raw_report(self):
+        kmh = lambda raw, **kw: verify.value("wind", self.rep("x", raw=raw, **kw))  # noqa: E731
+        # Real reports: AWC decoded 80 kt from a malformed time group, and 0 kt from a garbled wind group.
+        self.assertAlmostEqual(kmh("METAR HAAB 1908000 07005KT 9999 BKN024 21/10 Q1029 NOSIG", wspd_kt=80), 5 * 1.852)
+        self.assertIsNone(kmh(" SVMC 211100Z 004501KT 9999 FEW010 BKN013 27/25 Q1011", wspd_kt=0))
+        self.assertIsNone(kmh("METAR HAAB 200000Z 170047KT 9999 FEW026 13/09 Q1028 NOSIG", wspd_kt=47))
+        self.assertAlmostEqual(kmh("METAR X 200230Z 180105G120KT 9999 NSC 10/05 Q1015"), 120 * 1.852)
+        self.assertAlmostEqual(kmh("METAR X 200230Z 18020G41KT 9999 NSC 10/05 Q1015"), 41 * 1.852)
+        self.assertAlmostEqual(kmh("METAR X 200230Z 18010G15MPS 9999 NSC 10/05 Q1015"), 15 * 3.6, places=2)
+        self.assertIsNone(kmh("METAR X 200230Z /////KT 9999 NSC 10/05 Q1015", wspd_kt=12))   # never filled
+        self.assertAlmostEqual(kmh("METAR X 200230Z 18010KT 9999 NSC 10/05 Q1015 BECMG 18040KT"), 10 * 1.852)
+        self.assertAlmostEqual(verify.value("wind", {"wspd_kt": 9, "wgst_kt": None}), 9 * 1.852)   # no raw text kept
+        self.assertEqual(metar.wind({"raw": "METAR X 200230Z VRB02KT 3000 BR"}), {"dir": "VRB", "kt": 2.0, "gust": None})
+        view = locations.metar_view(self.rep("x", raw="METAR HAAB 1908000 07005KT 9999 BKN024 21/10 Q1029", wspd_kt=80))
+        self.assertEqual((view["wind_dir_deg"], view["wind_kt"], view["gust_kt"]), (70, 5, None))
 
     def _steps(self, vals, hazard, field):
         steps = verify.steps_for("2026-11-20", "2026-11-20T00:00Z")
@@ -2308,7 +2398,7 @@ class ThunderstormTests(unittest.TestCase):
         p = fc["features"][1]["properties"]
         self.assertEqual([e for e in contract.check(fc["features"][1], regs) if e[1] == "error"], [])
         self.assertEqual((p["measures"]["driver_hazard"], p["tier"], p["method_version"]),
-                         ("tstorm", "routine", "vis-ensemble-1.3"))
+                         ("tstorm", "routine", "vis-ensemble-1.4"))
         self.assertIn("CAPE >= 1000 J/kg with precipitation >= 1 mm/h", p["summary"])
         self.assertIn("on trial, so this Amber shows as Yellow", p["summary"])
         rule = p["resolution"]["rule"]

@@ -113,11 +113,12 @@ def metar_view(r):
     if not r:
         return None
     clouds = [c for c in (r.get("clouds") or []) if isinstance(c, dict)]
+    wind = metar.wind(r)   # from the report's own text, like the scores
     ceiling = min((c["base_ft"] for c in clouds if c.get("cover") in ("BKN", "OVC", "OVX", "VV")
                    and isinstance(c.get("base_ft"), (int, float))), default=None)
     return {"raw": r.get("raw"), "obs_time": r.get("obs_time"), "type": r.get("type"),
-            "temp_c": r.get("temp_c"), "dewpoint_c": r.get("dewp_c"), "wind_dir_deg": r.get("wdir"),
-            "wind_kt": r.get("wspd_kt"), "gust_kt": r.get("wgst_kt"), "visibility": r.get("visib"),
+            "temp_c": r.get("temp_c"), "dewpoint_c": r.get("dewp_c"), "wind_dir_deg": wind["dir"],
+            "wind_kt": _round(wind["kt"], 0), "gust_kt": _round(wind["gust"], 0), "visibility": r.get("visib"),
             "altimeter_hpa": r.get("altim_hpa"), "weather": r.get("wx"), "clouds": clouds or None,
             "ceiling_ft": ceiling, "flight_category": r.get("flt_cat")}
 

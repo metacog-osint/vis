@@ -11,7 +11,7 @@ append-only store, which the build restores from the private archive (`tools/arc
 What METARs can resolve, and how (method `vis-verify/2`; `vis-verify/1` before thunderstorms):
 - wind (gusts), vis (visibility), heat and cold (2 m temperature). Each of the model's 3-hourly steps (00, 03 ... 21
   UTC) inside the forecast's window for that UTC day takes the station report nearest the step, within 60 minutes;
-  wind uses the larger of the mean wind and the gust. The hazard is observed when the same test the forecast used
+  wind uses the larger of the mean wind and the gust, read from the raw text (metar.wind). The hazard is observed when the same test the forecast used
   (`forecast.hit`) holds on `min_steps` consecutive steps, as in the forecast.
 - Runs across 00 UTC: a forecast file that says `carry_across_00z` (builds from 9 Dec 2026) counted a run of steps
   for the day its first step falls in, finishing on the next day's first step or steps (21Z with 00Z). Its days are
@@ -168,7 +168,8 @@ def thunder(rep):
     k = next((i for i, t in enumerate(body) if re.match(r"^\d{6}Z$", t)), 1)
     wx = body[k + 1:]
     ts_tokens = [t for t in wx if TS_WX.match(t) or TS_RE.match(t)]
-    gust = [x for x in (rep.get("wspd_kt"), rep.get("wgst_kt")) if isinstance(x, (int, float))]
+    w = metar.wind(rep)
+    gust = [x for x in (w["kt"], w["gust"]) if x is not None]
     strong = bool(ts_tokens) and (any(t.startswith("+") for t in ts_tokens)
                                   or any("GR" in t for t in ts_tokens if not t.startswith("RE"))
                                   or (bool(gust) and max(gust) * 1.852 >= TS_STRONG_GUST_KMH))
@@ -203,7 +204,8 @@ def value(hazard, rep):
     if hazard == "ceiling":
         return ceiling_m(rep)
     if hazard == "wind":
-        w = [x for x in (rep.get("wspd_kt"), rep.get("wgst_kt")) if isinstance(x, (int, float))]
+        got = metar.wind(rep)
+        w = [x for x in (got["kt"], got["gust"]) if x is not None]
         return max(w) * 1.852 if w else None
     if hazard == "vis":
         return visib_m(rep)

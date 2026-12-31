@@ -180,7 +180,7 @@ scores have been reviewed.
   - **Yellow** (*Be aware*): moderate threshold is *Unlikely* or higher ($p_{\text{amber}} \ge 0.20$), or severe threshold is *Very unlikely* or higher ($p_{\text{red}} \ge 0.05$).
   - **Green** (*No significant impact*): below Yellow on every hazard.
 - **Feed items** (`site/data/feed.geojson`, tic-feed/2): one forecast per point covers the 72-hour window from the first scored hour (`event_start` to `event_end`), and `valid_until` is the end of that window; each build replaces the items before then. The window is the first three UTC day rows plus, when the first day opened after 00 UTC, the hours of the fourth day up to 72 hours from the first scored hour (`window_end` on each point in `forecast.json`, scored like a day; since 1.2, before which the window was three UTC day rows, 52 to 64 hours at the scheduled builds). The probability is for the driving hazard on the driving day or day part, and `resolution.known_at` is the end of that day, or for the cut part the last step its rule reads. The resolution rule states the test `tools/verify.py` applies (the report nearest each 3-hourly step, two consecutive steps), or says that Vis does not score that hazard from METARs.
-- **Confidence**: Scored separately by the house confidence rubric (`tic_doctrine.confidence`). With two independent numerical weather prediction centres (NOAA GEFS and ECMWF IFS) agreeing, confidence is **Moderate**; per house doctrine, confidence cannot reach **High** until the ensemble's calibration is scored in **Verdict**.
+- **Confidence**: Scored separately by the house confidence rubric (`tic_doctrine.confidence`). With two independent numerical weather prediction centres (NOAA GEFS and ECMWF IFS) agreeing, confidence is **Moderate**. When their shares for the driving hazard are more than 35 percentage points apart, they contradict each other: the item says so, counts them as one line of evidence, and confidence is **Low** (since `vis-ensemble-1.4`, 31 Dec 2026; until then every item was marked as not contradicted). Each item's two alternatives quote its own figures, and the assumption status is the worst in `doctrine/assumptions.json`, or "strained" for visibility, whose scores count against it. Per house doctrine, confidence cannot reach **High** until the ensemble's calibration is scored in **Verdict**.
 
 ## Night illumination (`tools/astro.py`)
 
@@ -208,7 +208,7 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   domain) in `history/metar/YYYY/MM/DD.jsonl`, append-only. Each build asks for the last 200 hours, one call per
   station. 11 of the 31 stations returned no reports on 24 Nov 2026 (UKBB, UKOO, OLBA, OIKB, OYHD, HSSS, HSPN, HHAS,
   HDAM, FZNA, ZKPY); their forecasts are counted as unresolved, never filled.
-- **Scored hazards:** wind (the larger of mean wind and gust), visibility (the report's metric group when it has one,
+- **Scored hazards:** wind (the larger of mean wind and gust, read from the raw text since 31 Dec 2026), visibility (the report's metric group when it has one,
   else AWC's statute miles), heat and cold (2 m temperature), and from 27 Nov 2026 the low ceiling trial: the
   report's lowest broken (BKN), overcast (OVC) or obscured (VV) base, read from the raw text before any TEMPO, BECMG,
   NOSIG or RMK group. FEW or SCT only, CAVOK, NSC, SKC, CLR and NCD count as no ceiling (CAVOK and NSC only say
@@ -219,6 +219,15 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   as unresolved with its reason. A forecast built under 1.2 (`carry_across_00z`) is resolved by its own rule: the
   next day's 00 UTC report can finish a run begun at 21 UTC, and its lines in both stores carry `"carry": true`;
   earlier forecasts are resolved inside the UTC day, as they were scored.
+- **Winds decoded wrongly:** the source's decoded wind disagreed with the raw text in 15 of the 13,952 reports stored
+  from 16 Nov to 7 Dec 2026: 12 at Addis Ababa on 19 Nov, where a malformed time group made 5 knots read as 80, and 3 at
+  Maracaibo on 21 Nov, whose text is garbled too. Six more reports have a garbled speed, such as `170047KT`. A wind
+  group that cannot be read counts as missing. The stored lines stay as they were written, so `observed.jsonl` still shows a largest wind of
+  148.2 km/h at Addis Ababa on 19 Nov. One stored outcome rests
+  on such a value: a "no" for strong wind at Maracaibo on 1 Dec, in the window from 09:00 UTC, would now be unresolved.
+- **Stations that report for part of the day:** Mandalay (VYMD) reports from about 00:30 to 11:30 UTC. A quiet day
+  there never reaches 75% of the steps, so it stays unresolved, while a day with morning fog resolves as a yes. Every
+  resolved visibility outcome at Mandalay is therefore an event, and the pooled scores include that bias.
 - **Thunderstorms (since `vis-verify/2`):** resolved on what the reports say, not on a measured value. The amber
   level is **observed** when any METAR or SPECI timed from the window's first 3-hourly step to the end of the UTC day
   has, after the station and time groups and before the remarks and any trend group (TEMPO, BECMG, NOSIG, PROBnn, FM):
@@ -230,6 +239,8 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   **Not observed** needs a report within 60 minutes of at least 75% of the window's 3-hourly steps; otherwise the
   forecast is unresolved with its reason. A missing report is never a no: a station that reports only by day leaves
   every day unresolved. The hazard needs one step, so a run across 00 UTC changes nothing for it. Like the low ceiling trial, it is observed in every window resolved from then on, also for forecast files built before it existed.
+- **A member without both values** of a joint hazard (icing, thunderstorms) is left out of the count for that window. Until
+  31 Dec 2026 it counted as a forecast of zero. The published files do not show how often that happened.
 - **Not scored:** heavy rain and snow (24 h totals most of these stations do not report), low cloud cover (a model
   cloud fraction, not a ceiling) and icing (needs a precipitation rate).
 - **Stores:** `history/verify/observed.jsonl` (what the station showed, once per point, UTC day, window start and run rule) and
