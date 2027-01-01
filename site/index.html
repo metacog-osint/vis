@@ -79,32 +79,6 @@
     <!-- Sections row (tic-tabs.js from the hub): one group at a time on a phone, a jumping row wider -->
     <div data-tic-tabs>
     <div id="sec-forecast" data-tab-label="Forecast">
-    <section class="wx-card" id="weather-map" aria-labelledby="wx-title">
-      <div class="wx-top">
-        <div>
-          <h2 id="wx-title">Weather map</h2>
-          <p class="small" id="wx-note">Recent satellite imagery, radar, lightning, the jet stream, snow, smoke and hail, with Vis’s forecast points coloured by its outlook for the current UTC day.</p>
-        </div>
-        <button type="button" id="wx-open" class="wx-btn wx-open">Show the map</button>
-        <div class="wx-loop" id="wx-loop" hidden>
-          <button type="button" id="wx-play" class="wx-btn wx-play">Play loop</button>
-          <input type="range" id="wx-frame" min="0" max="0" value="0" disabled aria-label="Frame">
-          <span id="wx-time" class="mono wx-time" aria-live="polite">–</span>
-        </div>
-      </div>
-      <div id="wx-body" hidden>
-        <div class="wx-controls">
-          <div id="wx-products" class="wx-products" role="group" aria-label="Imagery"></div>
-        </div>
-        <div id="wx-overlays" class="wx-overlays" role="group" aria-label="Overlays"><label class="wx-check"><input type="checkbox" id="wx-points" checked> Forecast points</label></div>
-        <p id="wx-otime" class="small wx-otime" hidden></p>
-        <div id="wx-map" class="wx-map" role="region" aria-label="Weather map"></div>
-        <ul id="wx-overlay-notes" class="small wx-notes" hidden></ul>
-        <p id="wx-status" class="small wx-status" role="status" hidden></p>
-      </div>
-      <p class="small wx-foot">The map loads only when you open it (about 2 MB of imagery); a loop loads only when you press Play. What it shows was measured, then reached the map later: NASA’s GOES and Himawari imagery about an hour after the scan, Meteosat about 30 minutes, radar a few minutes, IMERG precipitation several hours, the night band and night lights a day or two. Each frame names its own time. Jet stream, snow, smoke and hail come from the last site build. Not for flight planning.</p>
-    </section>
-
     <section class="legend-bar" aria-label="Colour key">
       <div class="matrix-pills">
         <span class="pill col-green"><b>Green</b> · No significant impact</span>
@@ -113,6 +87,7 @@
         <span class="pill col-red"><b>Red</b> · Take action</span>
       </div>
       <div class="chips-note">
+        <span class="chips-hint phone-only">Each row is one forecast point and its seven days: G is Green, Y Yellow, A Amber and R Red. Select the row to read each day.</span>
         <span class="chips-hint">Select a forecast point’s name for its forecast, charts and climate.</span>
         <span class="chip chip-conf" title="Set by rule from the forecast centres that supply the hazard: moderate when both NOAA and ECMWF do, low when only one does (visibility comes from NOAA alone, low cloud from ECMWF alone, and a centre whose run is over 24 hours old is left out). It goes no higher until the forecasts' calibration is measured: the scores against METARs in “Measured skill” have started, and most of their rows are still too few to read.">Confidence: moderate with two centres, low with one (set by rule, not from the scores)</span>
       </div>
@@ -120,11 +95,35 @@
 
     <!-- A window about ten rows tall that scrolls, header kept in view, with "Show all" (tic-fold.js from the hub) -->
     <div class="table-wrap" tabindex="0">
-      <table id="vis-table" class="vis-table" data-tic-fold aria-label="Seven-day operational weather and illumination by zone">
-        <thead id="vis-thead"></thead>
-        <tbody id="vis-tbody"></tbody>
+      <table id="vis-table" class="vis-table" role="table" data-tic-fold aria-label="Seven-day operational weather and illumination by zone">
+        <thead id="vis-thead" role="rowgroup"></thead>
+        <tbody id="vis-tbody" role="rowgroup"></tbody>
       </table>
     </div>
+
+    <section class="wx-card" id="weather-map" aria-labelledby="wx-title">
+      <div class="wx-top">
+        <h2 id="wx-title">Weather map</h2>
+        <button type="button" id="wx-open" class="wx-btn wx-open">Show the map (about 2 MB)</button>
+        <div class="wx-loop" id="wx-loop" hidden>
+          <button type="button" id="wx-play" class="wx-btn wx-play">Play loop</button>
+          <input type="range" id="wx-frame" min="0" max="0" value="0" disabled aria-label="Frame">
+          <span id="wx-time" class="mono wx-time" aria-live="polite">–</span>
+        </div>
+      </div>
+      <div id="wx-body" hidden>
+        <p class="small" id="wx-note">Recent satellite imagery, radar, lightning, the jet stream, snow, smoke and hail, with Vis’s forecast points coloured by its outlook for the current UTC day.</p>
+        <div class="wx-controls">
+          <div id="wx-products" class="wx-products" role="group" aria-label="Imagery"></div>
+        </div>
+        <div id="wx-overlays" class="wx-overlays" role="group" aria-label="Overlays"><label class="wx-check"><input type="checkbox" id="wx-points" checked> Forecast points</label></div>
+        <p id="wx-otime" class="small wx-otime" hidden></p>
+        <div id="wx-map" class="wx-map" role="region" aria-label="Weather map"></div>
+        <ul id="wx-overlay-notes" class="small wx-notes" hidden></ul>
+        <p id="wx-status" class="small wx-status" role="status" hidden></p>
+        <p class="small wx-foot">A loop loads only when you press Play. What it shows was measured, then reached the map later: NASA’s GOES and Himawari imagery about an hour after the scan, Meteosat about 30 minutes, radar a few minutes, IMERG precipitation several hours, the night band and night lights a day or two. Each frame names its own time. Jet stream, snow, smoke and hail come from the last site build. Not for flight planning.</p>
+      </div>
+    </section>
     </div>
 
     <div id="sec-space" data-tab-label="Space weather">
@@ -167,7 +166,7 @@
         <tbody id="swx-tbody"></tbody>
       </table>
     </div>
-    <p class="small" id="swx-credit"></p>
+    <p class="small">The credits for this data are in <a href="#sources">Sources</a>.</p>
     </div>
     <section class="method-grid" aria-label="Space weather rules and forecast check">
       <div class="card">
@@ -236,7 +235,8 @@
           <li><b>Point detail forecast:</b> <a href="https://open-meteo.com/en/docs" rel="noopener">Open-Meteo Forecast API</a> (best-match national and global models), CC BY 4.0, free for non-commercial use.</li>
           <li><b>Climatology:</b> ERA5 reanalysis through <a href="https://open-meteo.com/en/docs/historical-weather-api" rel="noopener">Open-Meteo’s Historical Weather API</a>, CC BY 4.0; contains modified Copernicus Climate Change Service information 2027; neither the European Commission nor ECMWF is responsible for any use that may be made of the Copernicus information or data it contains. Normals 1991–2020; records since 1991, for the 25 km grid cell, not the station.</li>
           <li><b>Elevation:</b> Copernicus DEM GLO-90 through Open-Meteo’s Elevation API.</li>
-          <li><b>Space weather:</b> <a href="https://noisefloor.theintelligence.company/" rel="noopener">Noisefloor</a>’s published record (<a href="https://noisefloor.theintelligence.company/data/swx/current.json" rel="noopener">contract nf-swx/1</a>), which carries the NOAA Space Weather Prediction Center’s forecast and measurements (US Government work, public domain) and derived values of the European Space Agency’s modelled scintillation nowcast (Data provided by the European Space Agency (ESA) as part of its Space Safety Programme (S2P). © ESA). <b>Magnetic latitude:</b> computed by Vis from the International Geomagnetic Reference Field, 14th generation (IAGA; coefficients from NOAA NCEI).</li>
+          <li><b>Space weather:</b> <a href="https://noisefloor.theintelligence.company/" rel="noopener">Noisefloor</a>’s published record (<a href="https://noisefloor.theintelligence.company/data/swx/current.json" rel="noopener">contract nf-swx/1</a>), which carries the NOAA Space Weather Prediction Center’s forecast and measurements (US Government work, public domain) and derived values of the European Space Agency’s modelled scintillation nowcast (Data provided by the European Space Agency (ESA) as part of its Space Safety Programme (S2P). © ESA). <b>Magnetic latitude:</b> computed by Vis from the International Geomagnetic Reference Field, 14th generation (IAGA; coefficients from NOAA NCEI).
+            <details class="terms"><summary>Credits carried in the space weather file</summary><p class="small" id="swx-credit">The credits load with the space weather outlook.</p></details></li>
           <li><b>Zones:</b> Watchfloor’s conflict zones. <b>Reference points:</b> chosen by Vis (<a href="https://github.com/metacog-osint/vis/blob/main/config/points.json" rel="noopener">list</a>).</li>
           <li><b>Fonts:</b> IBM Plex, SIL Open Font License.</li>
         </ul>
