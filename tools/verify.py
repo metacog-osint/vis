@@ -35,6 +35,9 @@ What METARs can resolve, and how (method `vis-verify/2`; `vis-verify/1` before t
   which read the GEFS cloud-ceiling field, stay in the store and are set aside from the scores, with their count.
 - An event is "not observed" only when at least 75% of the steps have a report and no hit sits next to a missing step.
   Otherwise the forecast is stored as unresolved, with the reason, and counted; a missing report is never filled.
+- Test thresholds (forecast.TESTS, from 1 Jan 2027): a lower level for wind, heat and cold, resolved by the same rule as
+  the hazard and scored apart from it (`tests` in the scores), because no station had reached the hazard's own levels.
+  They set no colour and are not in the feed.
 - Not resolvable from METARs and counted as such: heavy rain and heavy snow (24 h totals, which most of these stations
   do not report), low cloud cover (a model cloud fraction, not a ceiling) and icing (needs a precipitation rate).
 
@@ -61,6 +64,7 @@ import metar  # noqa: E402
 METHOD = "vis-verify/2"
 SCORED = ("wind", "vis", "heat", "cold", "ceiling", "tstorm")
 SCORED_DEFS = {h["id"]: h for h in forecast.HAZARDS if h["id"] in SCORED}
+TEST_LEVELS = {t["hazard"]: t["level"] for t in forecast.TESTS}
 # The ceiling method the scores count; ceiling pairs from builds without it are set aside (see the docstring).
 CEILING_METHOD = "rh-lowest-levels"
 NOT_RESOLVABLE = {
@@ -284,9 +288,10 @@ def _append(path, rows):
                 fh.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
-def observe(hazards, zone, day, steps, obs_base, carry=False):
+def observe(hazards, zone, day, steps, obs_base, carry=False, tests=None):
     """One observation line for a point, UTC day, window start and run rule (shared by every forecast with that
-    window and rule). With `carry`, a run begun in the window may finish on the next day's first steps."""
+    window and rule). With `carry`, a run begun in the window may finish on the next day's first steps. `tests` gives
+    the test level of each hazard that has one (default: forecast.TESTS)."""
     d0 = _t(day + "T00:00")
     reps = metar.load_range(obs_base, [(d0 + timedelta(days=k)).strftime("%Y-%m-%d") for k in (-1, 0, 1)])
     reports = reps.get(zone.get("icao"), [])
@@ -312,7 +317,12 @@ def observe(hazards, zone, day, steps, obs_base, carry=False):
         obs[hid]["steps_seen"], obs[hid]["extreme"] = seen, ext
     row = {"method": METHOD, "zone": zone["id"], "icao": zone.get("icao"), "day": day,
            "start": steps[0].strftime("%Y-%m-%dT%H:%MZ") if steps else None, "steps": len(steps),
-           "reports": len(reports), "obs": obs}
+           "reports": len(reports), "obs": obs, "tests": {}}
+    for hid, level in (TEST_LEVELS if tests is None else tests).items():
+        hz = hazards[hid]
+        more = carried_steps(day, hz.get("min_steps", 1) - 1) if carry else ()
+        o, _, _, why = resolve_level(hz, level, steps, reports, more)
+        row["tests"][hid] = {"outcome": o, "threshold": level, "why": why}
     if carry:
         row["carry"] = True
     return row
@@ -345,6 +355,7 @@ def resolve(forecast_dir, obs_base, verify_dir, now=None):
         # once, from the first file that reaches it. A file built before a scored hazard existed does not list it,
         # so the hazard's definition comes from forecast.HAZARDS; a hazard the file does list keeps the file's own.
         hazards = {**SCORED_DEFS, **{h["id"]: h for h in doc.get("hazards", [])}}
+        tests = {**TEST_LEVELS, **{t["hazard"]: t["level"] for t in doc.get("tests") or []}}
         gen = doc["generated_at"]
         ceiling_method = (doc.get("ceiling") or {}).get("method")
         carry = bool(doc.get("carry_across_00z"))   # the run rule this file was scored by
@@ -356,7 +367,7 @@ def resolve(forecast_dir, obs_base, verify_dir, now=None):
                 steps = steps_for(day, d.get("from"))
                 start = steps[0].strftime("%Y-%m-%dT%H:%MZ") if steps else None
                 if (z["id"], day, start, carry) not in have_obs:
-                    row = observe(hazards, z, day, steps, obs_base, carry)
+                    row = observe(hazards, z, day, steps, obs_base, carry, tests)
                     row["resolved_at"] = stamp
                     new_obs.append(row)
                     have_obs.add((z["id"], day, start, carry))
@@ -365,10 +376,13 @@ def resolve(forecast_dir, obs_base, verify_dir, now=None):
                     fc = (d.get("hazards") or {}).get(hid)
                     if fc:
                         p[hid] = [fc.get("p_amber"), fc.get("p_red"), fc.get("members")]
+                # [probability, members, level] at the test thresholds; a file built before them has none.
+                t = {hid: [v.get("p"), v.get("members"), tests[hid]] for hid, v in (d.get("tests") or {}).items()}
                 new_pairs.append({"forecast": name, "run": m.group(1) if m else None, "generated_at": gen,
                                   "zone": z["id"], "day": day, "start": start,
                                   "lead_days": (_t(day + "T00:00").date() - _t(gen).date()).days, "p": p,
-                                  "ceiling_method": ceiling_method, **({"carry": True} if carry else {})})
+                                  "ceiling_method": ceiling_method, **({"carry": True} if carry else {}),
+                                  **({"t": t} if t else {})})
                 have_pair.add((name, z["id"], day))
     _append(vdir / "observed.jsonl", new_obs)
     _append(vdir / "pairs.jsonl", new_pairs)
@@ -399,6 +413,23 @@ def join_rows(observed, pairs, hazards=None):
                              "threshold": ob.get("threshold"), "criterion": ob.get("criterion"),
                              "unit": UNITS.get(hid),
                              "ceiling_method": pr.get("ceiling_method"), "carry": bool(pr.get("carry"))})
+    return rows
+
+
+def join_tests(observed, pairs):
+    """Rows like join_rows' for the test thresholds, level "test". A forecast made for another level than the one the
+    observation used is left unresolved."""
+    obs = {_key(r): r for r in observed if r.get("tests")}
+    rows = []
+    for pr in pairs:
+        for hid, (p, _, level) in (pr.get("t") or {}).items():
+            ob = ((obs.get(_key(pr)) or {}).get("tests") or {}).get(hid) or {}
+            same = ob.get("threshold") == level
+            rows.append({"forecast": pr["forecast"], "run": pr.get("run"), "generated_at": pr["generated_at"],
+                         "zone": pr["zone"], "day": pr["day"], "lead_days": pr["lead_days"], "hazard": hid, "level": "test",
+                         "p": p, "outcome": ob.get("outcome") if same else None,
+                         "why": ob.get("why") if same else "observed at another test level" if ob else "no observation line",
+                         "threshold": level, "unit": UNITS.get(hid)})
     return rows
 
 
@@ -532,33 +563,44 @@ def one_per_run(rows):
     return list(latest.values())
 
 
-def score(rows, now=None):
+def _resolved(rows):
+    return [r for r in rows if r["outcome"] in (0, 1) and isinstance(r.get("p"), (int, float))]
+
+
+def _score_cells(rows, hid, lvl):
+    """The cells of one hazard and level: every lead day together, then each lead day."""
+    sub = [r for r in rows if r["hazard"] == hid and r["level"] == lvl]
+    if not sub:
+        return [{"hazard": hid, "level": lvl, "lead_days": "all", **_cell([])}]
+    # Thunderstorms resolve on what the report says, not on a measured value: the criterion names it.
+    crit = {"criterion": sub[0]["criterion"]} if sub[0].get("criterion") else {}
+    head = {"threshold": sub[0].get("threshold"), "unit": sub[0].get("unit"), **crit}
+    return [{"hazard": hid, "level": lvl, "lead_days": "all", **head, **_cell(sub)}] + [
+        {"hazard": hid, "level": lvl, "lead_days": lead, **head, **_cell([r for r in sub if r["lead_days"] == lead])}
+        for lead in sorted({r["lead_days"] for r in sub})]
+
+
+def score_tests(rows):
+    """The test thresholds' cells, apart from the hazards' scores and counts. A level no forecast has been resolved
+    for keeps its threshold, so the page can name it."""
+    ok = _resolved(one_per_run(rows))
+    return [{"threshold": t["level"], "unit": t["unit"], **c} for t in forecast.TESTS
+            for c in _score_cells(ok, t["hazard"], "test")]
+
+
+def score(rows, now=None, tests=()):
+    """`tests` are join_tests' rows; they are scored under their own key and change no other figure."""
     now = now or datetime.now(timezone.utc)
     use = one_per_run(rows)
     old_ceiling = [r for r in use if r["hazard"] == "ceiling" and r.get("ceiling_method") != CEILING_METHOD]
     use = [r for r in use if not (r["hazard"] == "ceiling" and r.get("ceiling_method") != CEILING_METHOD)]
-    ok = [r for r in use if r["outcome"] in (0, 1) and isinstance(r.get("p"), (int, float))]
+    ok = _resolved(use)
     unresolved = {}
     for r in use:
         if r["outcome"] not in (0, 1):
             k = (r["hazard"], r.get("why") or "unresolved")
             unresolved[k] = unresolved.get(k, 0) + 1
-    cells = []
-    for hid in SCORED:
-        for lvl in ("amber", "red"):
-            sub = [r for r in ok if r["hazard"] == hid and r["level"] == lvl]
-            if not sub:
-                cells.append({"hazard": hid, "level": lvl, "lead_days": "all", **_cell([])})
-                continue
-            thr = sub[0].get("threshold")
-            # Thunderstorms resolve on what the report says, not on a measured value: the criterion names it.
-            crit = {"criterion": sub[0]["criterion"]} if sub[0].get("criterion") else {}
-            cells.append({"hazard": hid, "level": lvl, "lead_days": "all", "threshold": thr,
-                          "unit": sub[0].get("unit"), **crit, **_cell(sub)})
-            for lead in sorted({r["lead_days"] for r in sub}):
-                cells.append({"hazard": hid, "level": lvl, "lead_days": lead, "threshold": thr,
-                              "unit": sub[0].get("unit"), **crit,
-                              **_cell([r for r in sub if r["lead_days"] == lead])})
+    cells = [c for hid in SCORED for lvl in ("amber", "red") for c in _score_cells(ok, hid, lvl)]
     days = sorted({r["day"] for r in use})
     return {
         "program": "vis", "method": METHOD, "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -587,6 +629,7 @@ def score(rows, now=None):
         },
         "observations": "METARs from the NOAA Aviation Weather Center (aviationweather.gov), US public domain",
         "scores": cells,
+        "tests": score_tests(tests),
     }
 
 
@@ -605,7 +648,8 @@ def main(argv=None):
         obs, pairs = resolve(a.forecasts, a.metar, a.dir)
         print(f"verify: {len(obs)} new observation lines, {len(pairs)} new forecast lines")
     else:
-        doc = score(joined(a.dir))
+        observed, pairs = (load_jsonl(Path(a.dir) / f) for f in ("observed.jsonl", "pairs.jsonl"))
+        doc = score(join_rows(observed, pairs), tests=join_tests(observed, pairs))
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"verify: scored {doc['resolved']} of {doc['forecasts_counted']} forecasts ({doc['first_day']} "

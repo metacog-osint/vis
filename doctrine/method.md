@@ -241,6 +241,13 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   every day unresolved. The hazard needs one step, so a run across 00 UTC changes nothing for it. Like the low ceiling trial, it is observed in every window resolved from then on, also for forecast files built before it existed.
 - **A member without both values** of a joint hazard (icing, thunderstorms) is left out of the count for that window. Until
   31 Dec 2026 it counted as a forecast of zero. The published files do not show how often that happened.
+- **Test thresholds (since 1 Jan 2027):** by the end of 2026 no station had reached the wind, heat or cold thresholds
+  under the scoring rule, so the 13,700 or so resolved forecasts of each could not show whether they work. Each build now also counts the
+  members that reach a lower level: gusts of 35 km/h, 34 °C, and −2 °C or lower (`tests` in `forecast.json`). Each level
+  is the most severe of those tried that at least three stations reached in the raw reports of 19 Nov to 6 Dec 2026:
+  gusts of 35 km/h on 8 station-days at 4 stations, 34 °C on 24 at 3 and −2 °C on 14 at 3. Niamey had 16 of the 24 and Vilnius 8 of the 14, so a few places hold most of these events.
+  `research/test-thresholds/levels.py` recomputes the counts. The tests are resolved by the same rule as their hazards and scored under `tests` in `verification.json`.
+  They set no colour, they are not in the feed and they change no other score.
 - **Not scored:** heavy rain and snow (24 h totals most of these stations do not report), low cloud cover (a model
   cloud fraction, not a ceiling) and icing (needs a precipitation rate).
 - **Stores:** `history/verify/observed.jsonl` (what the station showed, once per point, UTC day, window start and run rule) and
