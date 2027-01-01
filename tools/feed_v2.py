@@ -16,18 +16,26 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "doctrine" / "kit" / "python"))
 sys.path.insert(0, str(ROOT / "tools"))
 from tic_doctrine import CONTRACT, __version__ as KIT_VERSION, confidence, contract, likelihood, registers, vocab  # noqa: E402
+import astro  # noqa: E402
 import verify  # noqa: E402  (the resolution rule states verify's own test)
 import gefs  # noqa: E402  (the ceiling source's limits)
 
 SITE = "https://vis.theintelligence.company"
-METHOD = "vis-ensemble-1.3"  # 1.3: the thunderstorm hazard, on trial
+METHOD = "vis-ensemble-1.4"  # 1.4: the two models' spread sets `contradicted`; 1.3: the thunderstorm hazard, on trial
+MODEL_NAMES = {"ncep_gefs025": "GEFS", "ecmwf_ifs025": "ECMWF"}
+# Two models whose shares differ by more than this many percentage points contradict each other (doctrine/method.md).
+MODEL_SPREAD_PTS = 35.0
+STATUS_RANK = {"holds": 0, "untestable": 1, "untested": 2, "strained": 3, "broken": 4}
+# VS-ASM-2 (raw member shares are usable probabilities) is strained for visibility: in the scores to 29 Dec 2026,
+# chances of 80 to 95% of visibility at or below 1,000 m came true 15.9% of the time.
+ASSUMPTION_BY_HAZARD = {"vis": "strained"}
 LANGUAGE_KEY = "https://github.com/metacog-osint/tic-doctrine/blob/main/docs/language-key.md"
 DOCTRINE = ROOT / "doctrine"
 CONTRACT_REV = "2.2"  # feed contract revision 2.2; last_change is filled by the kit's history step
@@ -125,6 +133,77 @@ def _steps(hdef: dict, day_str: str, day_from: str | None = None, day_until: str
         return f"at any {h}-hourly step ({marks}) {when}"
     first = ", the first of them" if carry else ""
     return f"on {_COUNT.get(n, str(n))} consecutive {h}-hourly steps ({marks}){first} {when}"
+
+
+def model_shares(hval: dict, level: str) -> dict:
+    """{model name: percent of its members that reach `level`} for each model that supplied the hazard."""
+    return {MODEL_NAMES.get(k, k): 100.0 * v[f"{level}_hits"] / v["members"]
+            for k, v in (hval.get("by_model") or {}).items() if v.get("members")}
+
+
+def model_spread(hval: dict, level: str) -> float | None:
+    """Percentage points between the highest and the lowest model share, or None with fewer than two models."""
+    shares = list(model_shares(hval, level).values())
+    return round(max(shares) - min(shares), 1) if len(shares) > 1 else None
+
+
+def assumption_status(hid: str, path: Path = ROOT / "doctrine" / "assumptions.json") -> str:
+    """The worst status among the registered assumptions, or a hazard's own when its scores make that worse."""
+    found = [a.get("status") for a in json.loads(path.read_text(encoding="utf-8"))["assumptions"]]
+    found.append(ASSUMPTION_BY_HAZARD.get(hid, "holds"))
+    return max(found, key=lambda s: STATUS_RANK.get(s, STATUS_RANK["untested"]))
+
+
+def alternatives(hdef: dict, level: str, hval: dict, prob: float, icao: str, day: str) -> list[dict]:
+    """The two other readings of this item, each with its own figures: the opposite outcome, and an error in the models."""
+    hid, plural = hdef["id"], hdef["id"] == "tstorm"
+    if plural:
+        seen, unseen = f"METARs at {icao} report a thunderstorm", f"METARs at {icao} report no thunderstorm"
+    elif hid in verify.SCORED:
+        what = _metar_element(hdef, level)
+        seen, unseen = f"METARs at {icao} report {what}", f"METARs at {icao} do not report {what}"
+    elif hid == "lowcloud":
+        what = ("overcast" if level == "red" else "broken or overcast") + " cloud below 10,000 ft"
+        seen, unseen = f"METARs at {icao} report {what}", f"METARs at {icao} do not report {what}"
+    else:   # rain, snow and icing: the reports carry no amount that settles them
+        seen = "The next 00Z and 12Z runs raise the chance above 50%"
+        unseen = "The next 00Z and 12Z runs lower the chance below 50%"
+    runs = " on two consecutive 3-hourly steps" if hdef.get("min_steps", 1) == 2 else ""
+    likely = prob >= 0.5
+    verb = ("do not reach" if plural else "does not reach") if likely else ("reach" if plural else "reaches")
+    other = round((1 - prob if likely else prob) * 100)
+    out = [{
+        "hypothesis": (f"{hdef['name']} {verb} the {level} threshold ({_limit_text(hdef, level)}) on {day}. "
+                       f"The models give this a {other}% chance"),
+        "tell_apart": f"{unseen if likely else seen}{runs} on {day} UTC" if hid in verify.SCORED or hid == "lowcloud"
+                      else unseen if likely else seen,
+    }]
+    shares, spread = model_shares(hval, level), model_spread(hval, level)
+    each = " and ".join(f"{k} {v:.0f}%" for k, v in shares.items())
+    if spread is None:
+        name = next(iter(shares), "One model")
+        out.append({"hypothesis": f"{name} is wrong about this day. It is the only model here that supplies this hazard, "
+                                  f"so no second model can show the error",
+                    "tell_apart": f"Later {name} runs move away from {next(iter(shares.values()), 0):.0f}%"
+                                  + (", or the measured skill for this hazard shows the same error"
+                                     if hid in verify.SCORED else "")})
+    elif spread > MODEL_SPREAD_PTS:
+        out.append({"hypothesis": f"One of the two models is wrong about this day. They are {spread:.0f} percentage "
+                                  f"points apart ({each}), so their average may describe neither",
+                    "tell_apart": f"The next runs bring the two within {MODEL_SPREAD_PTS:.0f} points, and show which "
+                                  f"one moved"})
+    else:
+        out.append({"hypothesis": f"Both models share the same error. They are {spread:.0f} percentage points apart "
+                                  f"({each}), and agreement does not rule that out",
+                    "tell_apart": f"The next runs move both models the same way, or put them more than "
+                                  f"{MODEL_SPREAD_PTS:.0f} points apart"})
+    return out
+
+
+def alternatives_rejected(prob: float, spread: float | None) -> int:
+    """How many of the two alternatives the data rule out: the opposite outcome when 5% or less of the forecast gives
+    it, and a single model's error when a second model is within MODEL_SPREAD_PTS."""
+    return int(min(prob, 1 - prob) <= 0.05) + int(spread is not None and spread <= MODEL_SPREAD_PTS)
 
 
 def ceiling_limits(forecast_doc: dict) -> str:
@@ -345,14 +424,16 @@ def build_feed(forecast_doc: dict) -> dict:
         # 15 Nov 2026: visibility comes from GEFS alone and low cloud from ECMWF alone, yet both counted two).
         models_n = best_hval.get("models", best_day.get("models_present", 2))
         cov = round(min(1.0, models_n / 2.0), 3)
+        spread = model_spread(best_hval, level)
+        contradicted = spread is not None and spread > MODEL_SPREAD_PTS
         conf_fields = confidence.fields(confidence.Evidence(
-            independent_lines=max(1, models_n),
-            contradicted=False,
+            independent_lines=1 if contradicted else max(1, models_n),   # the rubric counts lines that agree
+            contradicted=contradicted,
             coverage_fraction=cov,
             grades=["A2", "A1"],
-            alternatives_rejected=2,
+            alternatives_rejected=alternatives_rejected(prob, spread),
             method_scored=False,
-            assumption_status="holds",
+            assumption_status=assumption_status(best_hid),
             ease_of_faking="low",
             horizon_days=3.0,
         ))
@@ -365,8 +446,12 @@ def build_feed(forecast_doc: dict) -> dict:
         valid_until = period["event_end"]
         known = known_at(best_day, carry)
         resolve_dt = (datetime.strptime(peak_day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%dT12:00:00Z")
-        tonight = days_72h[0].get("night") or {}
-        sun0 = days_72h[0].get("sun") or {}
+        # The night under way at the point (unless it is nearly over, since this feed stands until the next build) or
+        # the next one, and the sun of the point's own date: the day rows are UTC days, and in East Asia the first
+        # row's night has ended by the evening build.
+        built = datetime.strptime(generated, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        tonight = astro.tonight(z, built, astro.NIGHT_LEFT_MIN_H) or {}
+        sun0 = astro.sun_on(z.get("days"), z["lat"], z["lon"], astro.local_date(z["lon"], built, z.get("tz")))
         dark_h = (tonight.get("dark_low_light_min") or 0) / 60.0
 
         # Amber or Red goes to COP as a warning only when two models supply the hazard and the point's grid cell was
@@ -399,10 +484,12 @@ def build_feed(forecast_doc: dict) -> dict:
                    f"{dark_h:.1f} hours of nautical darkness under low moon.")
         per = best_hval.get("by_model") or {}
         if per:
-            names = {"ncep_gefs025": "GEFS", "ecmwf_ifs025": "ECMWF"}
             hits = "red_hits" if level == "red" else "amber_hits"
-            summary += (" By model: " + ", ".join(f"{names.get(k, k)} {v[hits]} of {v['members']}" for k, v in per.items())
+            summary += (" By model: " + ", ".join(f"{MODEL_NAMES.get(k, k)} {v[hits]} of {v['members']}" for k, v in per.items())
                         + (", weighted equally." if len(per) > 1 else "."))
+        if contradicted:
+            summary += (f" The two models are {spread:.0f} percentage points apart, so they count as one line of "
+                        f"evidence and confidence is {conf_fields['confidence']}.")
         if best_hid == "tstorm" and best_hval.get("capped_from"):
             summary += (f" Thunderstorms are on trial, so this {best_hval['capped_from'].title()} shows as "
                         f"{hdef['max_colour'].title()} until their scores against METARs have been read.")
@@ -442,18 +529,7 @@ def build_feed(forecast_doc: dict) -> dict:
             "ie_aspect": ["physical"],
             "pmesii_pt": ["military", "infrastructure", "physical_environment"],
             "ascope": ["areas", "capabilities"],
-            "alternatives": [
-                {
-                    "hypothesis": "Weather remains below the operational threshold or passes in brief (< 3 h) local showers",
-                    "tell_apart": (f"Subsequent 00Z/12Z ensemble runs drop below 20% member agreement or METARs at {icao} report no thunderstorm"
-                                   if best_hid == "tstorm" else
-                                   f"Subsequent 00Z/12Z ensemble runs drop below 20% member agreement or METAR at {icao} stays under {hdef[level]} {hdef['unit']}"),
-                },
-                {
-                    "hypothesis": "Single-model bias between NOAA GEFS and ECMWF IFS inflates the tail probability",
-                    "tell_apart": "Spread between GEFS (31) and ECMWF (51) member fractions exceeds 35 percentage points",
-                },
-            ],
+            "alternatives": alternatives(hdef, level, best_hval, prob, icao, peak_day),
             "resolution": {
                 "rule": _resolution_rule(station, icao, hdef, level, peak_day, best_day.get("from"),
                                          best_day.get("until"), carry),
@@ -474,6 +550,7 @@ def build_feed(forecast_doc: dict) -> dict:
                 "driver_day_until": best_day.get("until"),
                 "driver_day_hours": best_day.get("hours", 24),
                 "models_for_hazard": models_n,
+                "model_spread_pts": spread,
                 "ensemble_members": best_hval["members"],
                 "p_amber": best_hval["p_amber"],
                 "p_red": best_hval["p_red"],
@@ -481,10 +558,13 @@ def build_feed(forecast_doc: dict) -> dict:
                 "p90": best_hval["p90"],
                 "moon_lit": tonight.get("moon_lit"),
                 "dark_low_light_min": tonight.get("dark_low_light_min"),
-                # Sun and moon for the point's local solar day 0 (Vis's own computation, like the moon fields), the
-                # station elevation from the grid check, and where the full location detail lives (22 Nov 2026):
-                # data/locations/<id>.json, schema vis-location/1 (docs/location-data.md).
+                # The night starts on the evening of night_date; sunrise and sunset are for the point's own date at
+                # the build (sun_date). Both are Vis's own computation. Then the station elevation from the grid check,
+                # and where the full location detail lives: data/locations/<id>.json, schema vis-location/1
+                # (docs/location-data.md).
+                "night_date": tonight.get("day"),
                 "moon_phase": tonight.get("moon_phase"),
+                "sun_date": sun0.get("day"),
                 "sunrise": sun0.get("sunrise"),
                 "sunset": sun0.get("sunset"),
                 "day_length_min": sun0.get("day_length_min"),

@@ -4,7 +4,7 @@ import json
 import re
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -461,7 +461,7 @@ class VisTests(unittest.TestCase):
         # Three day rows from 08:00 are 64 hours; with the fourth day's first 8 hours the window is the 72 it names.
         self.assertEqual((p["event_start"], p["event_end"]), ("2026-11-01T08:00:00Z", "2026-11-04T07:59:59Z"))
         self.assertEqual(p["valid_until"], p["event_end"])
-        self.assertEqual(p["method_version"], "vis-ensemble-1.3")
+        self.assertEqual(p["method_version"], "vis-ensemble-1.4")
         # A gale on the fourth day's 03Z and 06Z steps is inside the window and drives the item.
         p = item(doc(self._gusts(_synthetic_model(hours=168, members=4, gust=25.0), (75, 78))))
         self.assertEqual((p["measures"]["stoplight_72h"], p["measures"]["driver_day"], p["measures"]["driver_day_until"],
@@ -493,12 +493,144 @@ class VisTests(unittest.TestCase):
         z0 = feed_v2.build_feed(doc)["features"][1]["properties"]
         self.assertEqual((z0["measures"]["driver_hazard"], z0["measures"]["models_for_hazard"]), ("vis", 1))
 
+    def _two_models(self, gefs_hits, ecmwf_hits):
+        """The feed item of a point where these numbers of GEFS (31) and ECMWF (51) members reach storm conditions."""
+        def model(members, hits):
+            m = _synthetic_model(hours=72, members=members, gust=20.0, cloud=0.0, rain=0.9, cape=0.0)
+            for k in range(1, hits + 1):
+                m["hourly"][f"cape_member{k:02d}"] = [1500.0] * 72
+                m["hourly"][f"precipitation_member{k:02d}"] = [1.0] * 72
+            return m
+        zones = forecast.load_zones()[:1]
+        doc = forecast.build_forecast_doc(zones, {"ncep_gefs025": [model(31, gefs_hits)],
+                                                  "ecmwf_ifs025": [model(51, ecmwf_hits)]}, days=3,
+                                          generated_at="2026-10-31T18:00:00Z")
+        fc = feed_v2.build_feed(doc)
+        self.assertEqual(fc["dropped"], [])
+        self.assertEqual([e for e in contract.check(fc["features"][1], registers.ids(ROOT / "doctrine"))
+                          if e[1] == "error"], [])
+        return fc["features"][1]["properties"]
+
+    def test_models_more_than_35_points_apart_contradict_each_other(self):
+        # The shares of the forecast for Goma on 3 Jan 2027: GEFS 65%, ECMWF 18%.
+        apart = self._two_models(20, 9)
+        self.assertEqual(apart["measures"]["driver_hazard"], "tstorm")
+        self.assertEqual(apart["measures"]["model_spread_pts"], 46.9)
+        self.assertEqual((apart["confidence_basis"]["factors"]["contradicted"], apart["confidence"]), (True, "low"))
+        self.assertIn("GEFS 65% and ECMWF 18%", apart["alternatives"][1]["hypothesis"])
+        self.assertIn("47 percentage points apart", apart["summary"])
+        close = self._two_models(20, 20)   # 65% and 39%
+        self.assertEqual(close["measures"]["model_spread_pts"], 25.3)
+        self.assertEqual((close["confidence_basis"]["factors"]["contradicted"], close["confidence"]), (False, "moderate"))
+        self.assertNotIn("percentage points apart", close["summary"])
+        self.assertNotEqual(apart["alternatives"], close["alternatives"])
+        # Exactly 35 points is not above the line (0.65 - 0.30 is 0.35000000000000003 in floating point).
+        exact = {"by_model": {"a": {"members": 20, "amber_hits": 13}, "b": {"members": 20, "amber_hits": 6}}}
+        self.assertEqual(feed_v2.model_spread(exact, "amber"), 35.0)
+
+    def test_alternatives_name_the_opposite_outcome_and_the_right_side_of_the_line(self):
+        hz = {h["id"]: h for h in forecast.HAZARDS}
+        one = {"by_model": {"ncep_gefs025": {"members": 31, "amber_hits": 26, "red_hits": 0}}}
+        low = feed_v2.alternatives(hz["ceiling"], "amber", one, 0.84, "UKOO", "2027-01-02")
+        self.assertIn("does not reach the amber threshold", low[0]["hypothesis"])
+        self.assertIn("a 16% chance", low[0]["hypothesis"])
+        self.assertIn("METARs at UKOO do not report a ceiling", low[0]["tell_apart"])
+        self.assertIn("on two consecutive 3-hourly steps on 2027-01-02 UTC", low[0]["tell_apart"])
+        self.assertIn("GEFS is wrong", low[1]["hypothesis"])
+        # Low cloud cover is not scored, so its item points to no score.
+        self.assertNotIn("skill", feed_v2.alternatives(hz["lowcloud"], "amber", one, 0.84, "UKOO", "2027-01-02")[1]["tell_apart"])
+        quiet = feed_v2.alternatives(hz["wind"], "amber", one, 0.01, "UKOO", "2027-01-02")
+        self.assertIn("Strong wind reaches the amber threshold", quiet[0]["hypothesis"])
+        self.assertIn("a 1% chance", quiet[0]["hypothesis"])
+        self.assertIsNone(feed_v2.model_spread(one, "amber"))
+        self.assertEqual([feed_v2.alternatives_rejected(*a) for a in ((0.84, None), (0.99, None), (0.5, 10.0), (0.99, 10.0), (0.4, 47.0))],
+                         [0, 1, 1, 2, 0])
+        self.assertEqual((feed_v2.assumption_status("vis"), feed_v2.assumption_status("wind")), ("strained", "untested"))
+
+    def test_a_model_without_paired_values_is_left_out_and_never_a_zero(self):
+        # GEFS has storms in every member; ECMWF sends CAPE and no precipitation for the day.
+        gefs = _synthetic_model(hours=24, members=4, cape=1500.0, rain=1.0)
+        ecmwf = _synthetic_model(hours=24, members=8, cape=1500.0, rain=1.0)
+        for m in range(1, 9):
+            ecmwf["hourly"][f"precipitation_member{m:02d}"] = [None] * 23 + [1.0]   # one hour, so the series exists
+            ecmwf["hourly"][f"cape_member{m:02d}"] = [1500.0] * 23 + [None]
+        day = forecast.score_zone_days([gefs, ecmwf], days=1, model_ids=["ncep_gefs025", "ecmwf_ifs025"])[0]
+        ts = day["hazards"]["tstorm"]
+        self.assertEqual((ts["p_amber"], ts["members"], ts["models"], list(ts["by_model"])), (1.0, 4, 1, ["ncep_gefs025"]))
+        self.assertEqual(day["hazards"]["wind"]["models"], 2)
+        # A model whose series ends before the day supplies nothing for it, so it is not a second line of evidence.
+        short = _synthetic_model(hours=48, members=4, gust=70.0)
+        for m in range(1, 5):
+            short["hourly"][f"wind_gusts_10m_member{m:02d}"][24:] = [None] * 24
+        days = forecast.score_zone_days([_synthetic_model(hours=48, members=4, gust=70.0), short], days=2)
+        self.assertEqual([d["hazards"]["wind"]["models"] for d in days], [2, 1])
+
     def test_page_carries_the_house_layer(self):
         html = build_site.INDEX_HTML
         for needle in ('id="about"', 'id="sources"', "https://github.com/metacog-osint/vis", "GNU AGPL-3.0",
                        "Not an official forecast", 'id="vis-stale"', 'id="vis-asof"', 'data-current="vis"'):
             self.assertIn(needle, html)
         self.assertNotIn("in <b>Verdict</b>", html)  # scoring against METARs is not built yet
+
+    def test_tonight_is_never_a_night_that_has_ended(self):
+        points = forecast.expand_points(forecast.load_zones())
+        z = [next(p for p in points if p["icao"] == i) for i in ("RCTP", "UKBB")]
+        m = [_synthetic_model(hours=96) for _ in z]
+        for x in m:
+            x["hourly"]["time"] = [(datetime(2026, 12, 29) + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(96)]
+        doc = forecast.build_forecast_doc(z, {"ncep_gefs025": m, "ecmwf_ifs025": m}, days=3,
+                                          generated_at="2026-12-29T22:07:41Z")
+        taipei, kyiv = doc["zones"]
+        self.assertLess(taipei["days"][0]["night"]["nautical_dawn"], doc["generated_at"])   # that night is over
+        items = {f["properties"]["measures"]["icao"]: f["properties"] for f in feed_v2.build_feed(doc)["features"][1:]}
+        for icao, zone, i, day in (("RCTP", taipei, 1, "2026-12-30"), ("UKBB", kyiv, 0, "2026-12-29")):
+            got, night = items[icao]["measures"], zone["days"][i]["night"]
+            self.assertEqual((got["night_date"], got["dark_low_light_min"], got["moon_lit"]),
+                             (day, night["dark_low_light_min"], night["moon_lit"]), icao)
+            self.assertIn(f"tonight {night['dark_low_light_min'] / 60:.1f} h low-light dark", items[icao]["title"])
+            self.assertEqual((got["sun_date"], got["sunrise"]), ("2026-12-30", zone["days"][1]["sun"]["sunrise"]), icao)
+        self.assertAlmostEqual(items["RCTP"]["measures"]["dark_low_light_min"], 350, delta=5)
+        # A feed stands for about 12 hours. The morning build runs minutes before nautical dawn in Caracas, so it names
+        # the coming night; two hours after midnight there, the night under way.
+        caracas = [next(p for p in points if p["icao"] == "SVMI")]
+        for built, want in (("2026-12-29T09:53:11Z", "2026-12-29"), ("2026-12-29T06:00:00Z", "2026-12-28")):
+            d = forecast.build_forecast_doc(caracas, {"ncep_gefs025": m[:1], "ecmwf_ifs025": m[:1]}, days=3, generated_at=built)
+            got = feed_v2.build_feed(d)["features"][1]["properties"]["measures"]
+            self.assertEqual(got["night_date"], want, built)
+        # The night before the first UTC day is kept, because it is still under way in the Americas as that day begins.
+        self.assertEqual(taipei["night_before"]["day"], "2026-12-28")
+
+    def test_a_night_without_nautical_dawn_ends_in_the_morning(self):
+        z = next(p for p in forecast.expand_points(forecast.load_zones()) if p["icao"] == "UMKK")
+        rows = [{"night": astro.night(z["lat"], z["lon"], datetime(2026, 6, d, tzinfo=timezone.utc))} for d in (20, 21)]
+        self.assertIsNone(rows[0]["night"]["nautical_dawn"])
+        for hour, minute, want in ((0, 30, "2026-06-20"), (1, 30, "2026-06-21")):   # civil dawn is 01:01 UTC
+            now = datetime(2026, 6, 21, hour, minute, tzinfo=timezone.utc)
+            self.assertEqual(astro.tonight({"days": rows}, now)["day"], want)
+
+    def test_the_table_picks_tonight_by_the_readers_clock(self):
+        src = (ROOT / "tools" / "build_site.py").read_text(encoding="utf-8")
+        self.assertIn("nightCell(tonight([z.night_before, ...(z.days || []).map((d) => d.night)]), z.tz)", src)
+        self.assertNotIn("days?.[0]?.night", src)
+
+    def test_the_table_says_when_no_night_is_current(self):
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        cell = re.search(r"^function nightCell.*?^}$", build_site.VIS_JS, re.S | re.M).group(0)
+        r = subprocess.run([node, "-e", cell + "\nconsole.log(nightCell(null, 'UTC'))"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("No current night in this forecast", r.stdout)
+        self.assertNotIn("0% lit", r.stdout)
+
+    def test_the_visibility_note_matches_the_limits_and_makes_no_undated_score_claim(self):
+        h = next(h for h in forecast.HAZARDS if h["id"] == "vis")
+        self.assertNotIn("<", h["why"])                        # a value equal to the limit counts
+        self.assertTrue(forecast.hit(h["amber"], h["amber"], h["dir"]) and forecast.hit(h["red"], h["red"], h["dir"]))
+        self.assertIn("at or below 3,000 m (amber) or 1,000 m (red)", h["why"])
+        self.assertNotIn("currently", h["why"])                # the text is fixed and the scores move with each build
 
     def test_astro_night_returns_twilight_and_dark_minutes(self):
         n = astro.night(50.345, 30.895, datetime(2026, 11, 1, tzinfo=timezone.utc))
@@ -598,8 +730,10 @@ class VerifyTests(unittest.TestCase):
     @staticmethod
     def rep(t, **kw):
         r = {"icao": "TEST", "obs_time": t, "type": "METAR", "temp_c": 10, "wspd_kt": 5, "wgst_kt": None,
-             "visib": "6+", "raw": "METAR TEST 000000Z 00005KT 9999 FEW030 10/05 Q1015"}
+             "visib": "6+"}
         r.update(kw)
+        gust = "" if r["wgst_kt"] is None else f"G{r['wgst_kt']:02d}"   # the raw text and the decoded wind agree
+        r.setdefault("raw", f"METAR TEST 000000Z 000{r['wspd_kt'] or 0:02d}{gust}KT 9999 FEW030 10/05 Q1015")
         return r
 
     def test_store_is_append_only_and_never_duplicates(self):
@@ -620,6 +754,22 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(verify.visib_m(self.rep("x", raw="METAR X 200230Z 00000KT 9999 NSC 10/05 Q1015")), 10000.0)
         self.assertEqual(verify.visib_m(self.rep("x", raw="METAR X 200230Z 00000KT CAVOK 10/05 Q1015")), 10000.0)
         self.assertAlmostEqual(verify.visib_m(self.rep("x", visib="1 1/2", raw="METAR KXXX 200230Z 00000KT 1 1/2SM BR")), 1.5 * verify.SM_M)
+
+    def test_wind_is_read_from_the_raw_report(self):
+        kmh = lambda raw, **kw: verify.value("wind", self.rep("x", raw=raw, **kw))  # noqa: E731
+        # Real reports: AWC decoded 80 kt from a malformed time group, and 0 kt from a garbled wind group.
+        self.assertAlmostEqual(kmh("METAR HAAB 1908000 07005KT 9999 BKN024 21/10 Q1029 NOSIG", wspd_kt=80), 5 * 1.852)
+        self.assertIsNone(kmh(" SVMC 211100Z 004501KT 9999 FEW010 BKN013 27/25 Q1011", wspd_kt=0))
+        self.assertIsNone(kmh("METAR HAAB 200000Z 170047KT 9999 FEW026 13/09 Q1028 NOSIG", wspd_kt=47))
+        self.assertAlmostEqual(kmh("METAR X 200230Z 180105G120KT 9999 NSC 10/05 Q1015"), 120 * 1.852)
+        self.assertAlmostEqual(kmh("METAR X 200230Z 18020G41KT 9999 NSC 10/05 Q1015"), 41 * 1.852)
+        self.assertAlmostEqual(kmh("METAR X 200230Z 18010G15MPS 9999 NSC 10/05 Q1015"), 15 * 3.6, places=2)
+        self.assertIsNone(kmh("METAR X 200230Z /////KT 9999 NSC 10/05 Q1015", wspd_kt=12))   # never filled
+        self.assertAlmostEqual(kmh("METAR X 200230Z 18010KT 9999 NSC 10/05 Q1015 BECMG 18040KT"), 10 * 1.852)
+        self.assertAlmostEqual(verify.value("wind", {"wspd_kt": 9, "wgst_kt": None}), 9 * 1.852)   # no raw text kept
+        self.assertEqual(metar.wind({"raw": "METAR X 200230Z VRB02KT 3000 BR"}), {"dir": "VRB", "kt": 2.0, "gust": None})
+        view = locations.metar_view(self.rep("x", raw="METAR HAAB 1908000 07005KT 9999 BKN024 21/10 Q1029", wspd_kt=80))
+        self.assertEqual((view["wind_dir_deg"], view["wind_kt"], view["gust_kt"]), (70, 5, None))
 
     def _steps(self, vals, hazard, field):
         steps = verify.steps_for("2026-11-20", "2026-11-20T00:00Z")
@@ -699,6 +849,74 @@ class VerifyTests(unittest.TestCase):
             self.assertEqual((got[("20261126T1800", "amber")], got[("20261127T0000", "amber")]), (0, 1))
             self.assertEqual(verify.resolve(fdir, mdir, vdir, now=now), ([], []))
 
+    def test_test_levels_are_forecast_apart_from_the_hazards(self):
+        zones = forecast.load_zones()[:1]
+        windy, calm = (_synthetic_model(hours=72, members=4, gust=g) for g in (45.0, 20.0))
+        doc = forecast.build_forecast_doc(zones, {"ncep_gefs025": [windy], "ecmwf_ifs025": [calm]}, days=3,
+                                          generated_at="2026-10-31T18:00:00Z")
+        day = doc["zones"][0]["days"][0]
+        self.assertEqual(day["tests"], {"wind": {"members": 8, "p": 0.5}, "heat": {"members": 8, "p": 0.0},
+                                        "cold": {"members": 8, "p": 0.0}})
+        self.assertEqual((day["hazards"]["wind"]["p_amber"], day["hazards"]["wind"]["colour"]), (0.0, "green"))
+        self.assertEqual(doc["tests"], forecast.TESTS)
+        self.assertNotIn("35", json.dumps([h for h in doc["hazards"] if h["id"] == "wind"]))
+        # The same weather without the test levels gives the same feed: nothing of them reaches an item.
+        plain = json.loads(json.dumps(doc))
+        del plain["tests"]
+        for d in plain["zones"][0]["days"]:
+            del d["tests"]
+        self.assertEqual(feed_v2.build_feed(doc), feed_v2.build_feed(plain))
+        for t in forecast.TESTS:            # each test level is milder than the hazard's own amber line
+            h = self.HZ[t["hazard"]]
+            self.assertTrue(forecast.hit(h["amber"], t["level"], h["dir"]) and not forecast.hit(t["level"], h["amber"], h["dir"]))
+            self.assertEqual(t["unit"], h["unit"])
+
+    def test_test_levels_are_resolved_and_scored_apart(self):
+        import gzip
+        import tempfile
+        day = "2026-11-28"
+
+        def doc(gen, tests):
+            d = {"day": day, "from": f"{day}T00:00Z", "hazards": {"wind": {"p_amber": 0.1, "p_red": 0.0, "members": 82}}}
+            if tests:
+                d["tests"] = {"wind": {"members": 82, "p": 0.9}}
+            return {"generated_at": gen, "hazards": forecast.HAZARDS, **({"tests": forecast.TESTS} if tests else {}),
+                    "zones": [{"id": "eyvi", "icao": "EYVI", "days": [d]}]}
+
+        with tempfile.TemporaryDirectory() as d:
+            fdir, mdir, vdir = Path(d) / "fc", Path(d) / "metar", Path(d) / "verify"
+            fdir.mkdir()
+            for name, body in (      # the first file was built before the tests existed
+                    ("20261126T1800Z.forecast.gen-20261127T013200Z.json.gz", doc("2026-11-27T01:32:00Z", False)),
+                    ("20261127T0000Z.forecast.gen-20261127T032700Z.json.gz", doc("2026-11-27T03:27:00Z", True))):
+                (fdir / name).write_bytes(gzip.compress(json.dumps(body).encode("utf-8")))
+            metar.append(mdir, [self.rep(f"{day}T{h:02d}:00:00Z", icao="EYVI", wgst_kt=22 if h in (9, 12) else 5)
+                                for h in range(0, 24, 3)])     # 41 km/h on two steps: over the test level, under amber
+            obs, pairs = verify.resolve(fdir, mdir, vdir, now=datetime(2026, 11, 29, 7, 0, tzinfo=timezone.utc))
+            self.assertEqual([("t" in p) for p in pairs], [False, True])
+            self.assertEqual(obs[0]["tests"]["wind"], {"outcome": 1, "threshold": 35.0, "why": None})
+            rows = verify.join_tests(obs, pairs)
+            self.assertEqual([(r["hazard"], r["level"], r["p"], r["outcome"]) for r in rows], [("wind", "test", 0.9, 1)])
+            other = [{**pairs[1], "t": {"wind": [0.9, 82, 40.0]}}]    # made for another level than the one observed
+            self.assertEqual([(r["outcome"], r["why"]) for r in verify.join_tests(obs, other)],
+                             [(None, "observed at another test level")])
+            old = [{k: v for k, v in o.items() if k != "tests"} for o in obs]   # a line stored before the tests
+            self.assertEqual([r["why"] for r in verify.join_tests(old, pairs)], ["no observation line"])
+
+            both = verify.score(verify.join_rows(obs, pairs), tests=rows)
+            alone = verify.score(verify.join_rows(obs, pairs))
+            self.assertEqual({k: v for k, v in both.items() if k not in ("tests", "generated_at")},
+                             {k: v for k, v in alone.items() if k not in ("tests", "generated_at")})
+            wind = next(c for c in both["tests"] if c["hazard"] == "wind" and c["lead_days"] == "all")
+            self.assertEqual((wind["n"], wind["events"], wind["threshold"], wind["unit"]), (1, 1, 35.0, "km/h"))
+            self.assertEqual([(c["hazard"], c["n"]) for c in alone["tests"]], [("wind", 0), ("heat", 0), ("cold", 0)])
+            with_rows, empty = build_site.verification_html(both), build_site.verification_html(alone)
+            self.assertIn("Wind gusts (test)</td><td>≥ 35 km/h</td>", with_rows)
+            self.assertNotIn("No test forecast has been checked yet", with_rows)
+            self.assertIn("gusts of 35 km/h or more, a temperature of 34 °C or more and a temperature of −2 °C or lower", empty)
+            self.assertIn("No test forecast has been checked yet", empty)
+            self.assertNotIn("Test thresholds", build_site.verification_html({**alone, "tests": []}))
+
     def test_score_counts_one_forecast_per_run_and_marks_small_samples(self):
         rows = []
         for i in range(120):
@@ -732,6 +950,88 @@ class VerifyTests(unittest.TestCase):
         self.assertGreater(cell["brier_skill_vs_sample_climatology"], 0.4)
         self.assertLess(cell["brier_skill_vs_station_base_rates"], 0)
         self.assertIn("Skill vs each station", build_site.verification_html(verify.score(rows)))
+
+    @staticmethod
+    def _rows(spec, hazard="vis", level="red"):
+        """Rows from (zone, day, probability, outcome, copies): the copies are model runs for one station-day."""
+        return [{"forecast": f"f{z}{d}{k}", "run": f"r{d}-{k}", "generated_at": "2026-11-20T08:00:00Z", "zone": z, "day": d,
+                 "lead_days": 1, "hazard": hazard, "level": level, "p": p, "outcome": o, "why": None,
+                 "threshold": 1000.0, "unit": "m"} for z, d, p, o, n in spec for k in range(n)]
+
+    def _clustered(self):
+        # Station A holds most events and is forecast well; B and C are forecast at 0.9 and seldom see the event.
+        spec = [("07_Russia_NATO-EYVI", f"2026-12-{d:02d}", 0.9, 1, 2) for d in range(1, 11)]
+        spec += [("02_Taiwan_Strait", f"2026-12-{d:02d}", 0.9, int(d <= 2), 2) for d in range(1, 21)]
+        spec += [("03_Korea_Peninsula", f"2026-12-{d:02d}", 0.0, int(d == 1), 2) for d in range(1, 21)]
+        return self._rows(spec)
+
+    def _cell(self, rows):
+        return next(c for c in verify.score(rows)["scores"]
+                    if (c["hazard"], c["level"], c["lead_days"]) == ("vis", "red", "all"))
+
+    def test_rows_and_bands_count_stations_and_station_days(self):
+        c = self._cell(self._clustered())
+        self.assertEqual((c["n"], c["station_days"], c["station_days_with_events"]), (100, 50, 13))
+        b = {x["band"]: x for x in c["reliability"]}["Very likely"]
+        self.assertEqual((b["n"], b["events"], b["stations"], b["station_days"], b["observed"]), (60, 24, 2, 30, 0.4))
+
+    def test_the_split_leaves_out_the_station_with_most_events(self):
+        c = self._cell(self._clustered())
+        w = c["without_top_station"]
+        self.assertEqual((w["station_left_out"], w["its_events"], w["n"], w["events"], w["station_days"]),
+                         ("07_Russia_NATO-EYVI", 20, 80, 6, 40))
+        b = {x["band"]: x for x in w["reliability"]}["Very likely"]
+        self.assertEqual((b["n"], b["observed"], b["station_days"]), (40, 0.1, 20))
+        rest = self._cell([r for r in self._clustered() if r["zone"] != "07_Russia_NATO-EYVI"])
+        self.assertEqual(w["brier_skill_vs_sample_climatology"], rest["brier_skill_vs_sample_climatology"])
+
+    def test_the_interval_redraws_whole_days_and_repeats(self):
+        rows = self._clustered()
+        c = self._cell(rows)
+        iv = c["interval"]
+        self.assertEqual((iv["level"], iv["days"]), (0.95, 20))
+        lo, hi = iv["skill_vs_sample_climatology"]
+        self.assertLess(lo, c["brier_skill_vs_sample_climatology"])
+        self.assertGreater(hi, c["brier_skill_vs_sample_climatology"])
+        self.assertEqual(iv, self._cell(list(reversed(rows)))["interval"])        # same stores, same interval
+        # More runs of the same days add forecasts and no evidence: the interval stays as wide.
+        more = verify.skill_interval([r for r in rows for _ in range(5)])
+        self.assertEqual(more["skill_vs_sample_climatology"], iv["skill_vs_sample_climatology"])
+        self.assertIsNone(verify.skill_interval([r for r in rows if r["day"] == "2026-12-01"]))   # one day: none
+
+    def test_only_readable_rows_carry_the_interval_and_the_split(self):
+        for c in verify.score(self._clustered())["scores"]:
+            self.assertEqual("interval" in c, c["readable"])
+            self.assertEqual("without_top_station" in c, c["readable"])
+
+    def test_the_card_states_the_result_with_its_counts_and_folds_the_empty_rows(self):
+        doc = verify.score(self._clustered() + self._rows([("02_Taiwan_Strait", "2026-12-01", 0.0, 0, 3)], "wind", "amber"))
+        html = build_site.verification_html(doc)
+        c = self._cell(self._clustered())
+        result = html[html.index("skill-result"):html.index("</ul>")]
+        self.assertIn("Visibility at or below 1,000 m.", result)
+        self.assertIn("40% of the time, in 60 forecasts at 2 stations on 30 station-days", result)
+        self.assertIn("research/visibility-fog.md", result)
+        self.assertIn("no event has tested these forecasts (3 for wind)", result)
+        self.assertIn("worse than giving every day" if c["brier_skill_vs_sample_climatology"] < 0 else "better than giving", result)
+        self.assertIn("Diamonds leave out Vilnius, which had 20 of the 26 events", html)
+        self.assertEqual(html.count('class="rel-rest"'), 2)
+        self.assertIn("rows with no observed event</summary>", html)
+        self.assertLess(html.index("skill-result"), html.index("How the forecasts are scored</summary>"))
+        self.assertNotIn("style=", html)
+
+    def test_the_result_follows_the_figures(self):
+        good = self._rows([(z, f"2026-12-{d:02d}", 0.9 if d <= 5 else 0.05, int(d <= 5), 1)
+                           for z in ("A", "B", "C") for d in range(1, 36)])
+        html = build_site.verification_html(verify.score(good))
+        self.assertIn("scored better than giving every day the average rate", html)
+        self.assertNotIn("worse than giving every day", html)
+        # Scores kept from an older build have no counts, split or interval: the card still draws.
+        old = {"rules": {}, "scores": [{"hazard": "vis", "level": "red", "lead_days": "all", "threshold": 1000.0, "unit": "m",
+                                        "n": 400, "events": 20, "points": 9, "points_with_events": 4, "brier": 0.05,
+                                        "brier_skill_vs_sample_climatology": -0.1, "readable": True, "reliability": [
+                                            {"band": "Very likely", "n": 25, "mean_p": 0.87, "observed": 0.1}]}]}
+        self.assertIn("(skill −0.10)", build_site.verification_html(old))
 
 
 GIBS_CAPS = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -1041,7 +1341,7 @@ class WxMapTests(unittest.TestCase):
         # No readable row: no chart and no heading.
         none = build_site.verification_html({"rules": {}, "scores": [{**row, "readable": False}]})
         self.assertNotIn("rel-svg", none)
-        self.assertNotIn("rel-head", none)
+        self.assertNotIn(">Reliability</h3>", none)
         self.assertEqual(build_site.reliability_svg({**row, "reliability": []}), "")
 
     def test_reliability_chart_styles_are_in_the_stylesheet(self):
@@ -1112,23 +1412,120 @@ class WxMapTests(unittest.TestCase):
         self.assertIn('href="tic-swx.css"', html)
         self.assertLess(html.index('src="tic-time.js"'), html.index('src="tic-swx.js"'))
         csp = next(l for l in files["_headers"].splitlines() if "Content-Security-Policy" in l)
-        self.assertIn("connect-src 'self' https://cop.theintelligence.company https://noisefloor.theintelligence.company;", csp)
+        self.assertIn("connect-src 'self' https://cop.theintelligence.company https://noisefloor.theintelligence.company "
+                      "https://cloudflareinsights.com;", csp)
         for name, pat in (("tic-swx.js", r"^/\*! tic-swx\.js v\d+\.\d+"), ("tic-swx.css", r"^/\*! tic-swx\.css v\d+\.\d+")):
             self.assertRegex((ROOT / "site" / name).read_text(encoding="utf-8"), pat)
 
-    def test_site_has_map_above_the_table_and_csp_allows_only_the_tile_hosts(self):
+    def test_space_weather_credits_sit_in_the_sources_card(self):
+        html = build_site.INDEX_HTML
+        self.assertEqual(html.count('id="swx-credit"'), 1)
+        self.assertLess(html.index('<div class="card" id="sources">'), html.index('id="swx-credit"'))
+        self.assertIn("The credits for this data are in <a href=\"#sources\">Sources</a>.", html.split('id="sec-method"')[0])
+
+    def test_a_phone_row_is_seven_colours_and_opens_to_the_days(self):
+        import shutil
+        import subprocess
+        js, css = build_site.VIS_JS, build_site.STYLE_CSS
+        phone = css.split("/* The forecast table on a phone")[1]
+        self.assertIn("grid-template-columns: repeat(7, minmax(0, 1fr))", phone)
+        self.assertIn(".phone-only, .row-open, .day-letter, .day-name { display: none; }", phone)   # wider than a phone
+        for role in ("columnheader", "rowheader", "cell", "row"):
+            self.assertIn(f'role="{role}"', js)      # a grid layout can drop a table's own roles
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        src = [re.search(pat, js, re.S | re.M).group(0) for pat in (
+            r"^const MONTHS.*?;$", r"^const DAYS.*?;$", r"^function esc.*?^}$", r"^function fmtDay.*?^}$", r"^const fmtHead.*?$",
+            r"^const RANK.*?$", r"^const dayHead.*?$", r"^function dayCell.*?^}$")]
+        run = "\n".join(src) + """
+console.log(JSON.stringify([fmtHead("2027-01-07"), dayCell({day: "2027-01-07", colour: "amber", hazards: {}}, {}),
+  dayCell({day: "2027-01-07", colour: "none"}, {}), dayCell({day: "2027-01-07", colour: "none", short: true}, {})]))"""
+        r = subprocess.run([node, "-e", run], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        head, amber, none, short = json.loads(r.stdout)
+        self.assertEqual(head, '<span class="wd">Thu</span> 7 Jan')
+        self.assertIn('<span class="day-name">Thu 7 Jan: </span><span class="day-word">AMBER</span>'
+                      '<span class="day-letter" aria-hidden="true">A</span>', amber)
+        for cell, word in ((none, "NO DATA"), (short, "TOO SHORT")):    # grey, and never a colour's letter
+            self.assertIn("col-none", cell)
+            self.assertIn(f'<span class="day-word">{word}</span><span class="day-letter" aria-hidden="true">–</span>', cell)
+
+    def _reading(self, gusts, verification=None, days=2):
+        """The page built for the first len(gusts) points, each with the same gust speed in both models."""
+        points = forecast.expand_points(forecast.load_zones())[:len(gusts)]
+        models = [_synthetic_model(hours=24 * days, members=4, gust=g) for g in gusts]
+        doc = forecast.build_forecast_doc(points, {"ncep_gefs025": models, "ecmwf_ifs025": models}, days=days,
+                                          generated_at="2026-10-31T00:00:00Z")
+        for z in doc["zones"]:      # wind alone, so the synthetic weather's other hazards do not decide the reading
+            for d in z["days"]:
+                d["hazards"] = {"wind": d["hazards"]["wind"]}
+                d["colour"] = d["hazards"]["wind"]["colour"]
+        html = build_site.build(doc, verification=verification)["index.html"]
+        m = re.search(r'<section class="reading".*?</section>', html, re.S)
+        return doc, html, " ".join(re.sub(r"<[^>]+>", "", m.group(0)).split())
+
+    def test_todays_reading_names_the_highest_hazard_and_counts_zones(self):
+        doc, html, text = self._reading([110.0, 20.0, 75.0, 20.0, 20.0])
+        zones = {z["zone_id"] for z in doc["zones"]}
+        top = doc["zones"][0]
+        self.assertIn(f'is strong wind at {top["station"]} ({top["name"]}) on ', text)
+        self.assertIn("which is Red. The chance of gusts of 90 km/h or more that day is 100% (almost certain).", text)
+        self.assertIn(f'2 of the {len(zones)} conflict zones are above Green on at least one day, and one reaches Red '
+                      'and one reaches Amber.', text)
+        self.assertIn(f'href="#zone-{top["id"]}"', html)
+        self.assertLess(html.index('id="todays-reading"'), html.index('id="vis-table"'))
+        self.assertNotIn("Vis has checked", text)          # no scores in this build, so no claim about them
+
+    def test_todays_reading_says_when_every_zone_is_green_and_when_points_tie(self):
+        _, _, text = self._reading([20.0, 20.0])
+        self.assertIn("No forecast point goes above Green in the 2 days from", text)
+        self.assertNotIn("highest hazard", text)
+        doc, _, text = self._reading([75.0, 75.0, 75.0])
+        self.assertIn(f'at {doc["zones"][0]["station"]} (', text)   # the first of the equals
+        self.assertIn("2 other forecast points have the same colour and chance.", text)
+
+    def test_todays_reading_takes_the_threshold_that_sets_the_colour(self):
+        self.assertEqual(build_site.behind_colour({"colour": "amber", "p_amber": 0.3, "p_red": 0.25}), ("red", 0.25))
+        self.assertEqual(build_site.behind_colour({"colour": "amber", "p_amber": 0.5, "p_red": 0.25}), ("amber", 0.5))
+        self.assertEqual(build_site.behind_colour({"colour": "yellow", "p_amber": 0.1, "p_red": 0.06}), ("red", 0.06))
+        for h in forecast.HAZARDS:
+            for level in ("amber", "red"):
+                self.assertNotIn("threshold", build_site.event_text(h, level), h["id"])
+        cold = next(h for h in forecast.HAZARDS if h["id"] == "cold")
+        self.assertEqual(build_site.event_text(cold, "amber"), "a temperature of −15 °C or lower")
+
+    def test_todays_reading_reads_the_scores_and_the_time_is_in_the_page(self):
+        scores = [{"hazard": "vis", "level": "amber", "lead_days": "all", "readable": True, "threshold": 3000.0,
+                   "unit": "m", "n": 1000, "events": 40},
+                  {"hazard": "wind", "level": "amber", "lead_days": "all", "readable": False, "threshold": 65.0,
+                   "unit": "km/h", "n": 1000, "events": 0}]
+        _, html, text = self._reading([75.0], {"resolved": 12345, "unresolved": 0, "first_day": "2026-11-19",
+                                               "last_day": "2026-12-30", "rules": {}, "scores": scores})
+        self.assertIn("Vis has checked 12,345 forecasts against airfield weather reports since 19 November 2026. "
+                      "Enough events have followed to score the visibility forecasts. Measured skill gives the results.", text)
+        self.assertIn('<a href="#skill">Measured skill</a>', html)
+        self.assertEqual(html.count("31 October 2026, 00:00 UTC"), 2)   # the stamp and the footer, without script
+        self.assertNotIn("Loading forecast", html)
+        self.assertNotIn("<!--VIS-", html)
+
+    def test_site_has_map_below_the_table_and_csp_allows_only_the_tile_hosts(self):
         doc = forecast.build_forecast_doc(forecast.load_zones()[:1], {
             "ncep_gefs025": [_synthetic_model(hours=72)], "ecmwf_ifs025": [_synthetic_model(hours=72)]},
             days=3, generated_at="2026-10-31T18:00:00Z")
         files = build_site.build(doc)
         html = files["index.html"]
-        self.assertLess(html.index('id="wx-map"'), html.index('id="vis-table"'))
+        self.assertLess(html.index('id="todays-reading"'), html.index('id="vis-table"'))
+        self.assertLess(html.index('id="vis-table"'), html.index('id="weather-map"'))
+        # Closed, the map panel is one line: its title and its button. The notes wait in the hidden body.
+        closed = html.split('id="weather-map"')[1].split('<div id="wx-body" hidden>')[0]
+        self.assertNotIn("<p", closed)
         self.assertIn('src="wxmap.js"', html)
         csp = next(l for l in files["_headers"].splitlines() if "Content-Security-Policy" in l)
         self.assertIn("img-src 'self' data: https://gibs.earthdata.nasa.gov https://view.eumetsat.int "
                       "https://opengeo.ncep.noaa.gov https://geo.weather.gc.ca https://nowcoast.noaa.gov;", csp)
         self.assertIn('id="wx-overlays"', html)
-        self.assertIn("script-src 'self';", csp)
+        self.assertIn("script-src 'self' https://static.cloudflareinsights.com;", csp)   # the page view counter
         self.assertTrue((ROOT / "site" / "wxmap.js").exists())
         self.assertTrue((ROOT / "site" / "vendor" / "leaflet" / "leaflet.js").exists())
         outlines = json.loads((ROOT / "site" / "geo" / "outlines.json").read_text(encoding="utf-8"))
@@ -1806,7 +2203,8 @@ class LocationTests(unittest.TestCase):
         self.assertNotIn("age_min", m)
         self.assertEqual(p0["today"]["date"], "2026-11-22")
         self.assertIsNotNone(p0["today"]["normal_tmax_c"])
-        self.assertIn("2026-11-21", p0["trends"]["past_7_days"]["above_record_high"])
+        # The forecast models and the ERA5 records are two datasets, so no day is called above or below a record.
+        self.assertFalse([k for t in p0["trends"].values() for k in t if "record" in k])
         self.assertEqual(len(p0["hourly"]["time"]), 96)
         self.assertIsNone(p0["site"]["biome"])
         self.assertEqual(p0["errors"], [])
@@ -1836,6 +2234,36 @@ class LocationTests(unittest.TestCase):
             finally:
                 if con is not None:
                     con.close()   # an open handle stops Windows removing the folder
+
+    def test_today_carries_the_sun_of_its_own_date_and_the_night_under_way_or_next(self):
+        points = forecast.expand_points(forecast.load_zones())
+        now = datetime(2026, 12, 29, 22, 14, tzinfo=timezone.utc)
+        # Taipei is eight hours ahead of UTC, so it is already 30 December there and that night has yet to come.
+        # Kyiv is two hours ahead and still in the night that began on 29 December.
+        for icao, offset, sun_day, night_day in (("RCTP", 28800, "2026-12-30", "2026-12-30"),
+                                                 ("UKBB", 7200, "2026-12-30", "2026-12-29"),
+                                                 ("SVMI", -14400, "2026-12-29", "2026-12-29")):
+            z = next(dict(p) for p in points if p["icao"] == icao)
+            z["days"] = [{"day": d, "colour": "green", "sun": astro.sun_day(z["lat"], z["lon"], day),
+                          "night": astro.night(z["lat"], z["lon"], day)}
+                         for d, day in ((f"2026-12-{n}", datetime(2026, 12, n, tzinfo=timezone.utc)) for n in (29, 30))]
+            p = locations.build_point(z, {"utc_offset_seconds": offset}, None, None, None, now, [])
+            t = p["today"]
+            self.assertEqual((t["date"], t["sun"]["day"], t["night"]["day"]), (sun_day, sun_day, night_day), icao)
+            row = locations.index_row(p)
+            self.assertEqual((row["sun_date"], row["night_date"]), (sun_day, night_day), icao)
+        # Just after 00:00 UTC the point's date can be the one before the forecast's first day: it is worked out.
+        z = next(dict(p) for p in points if p["icao"] == "SVMI")
+        z["days"] = [{"day": "2026-12-30", "colour": "green", "sun": {"day": "2026-12-30"},
+                      "night": astro.night(z["lat"], z["lon"], datetime(2026, 12, 30, tzinfo=timezone.utc))}]
+        z["night_before"] = astro.night(z["lat"], z["lon"], datetime(2026, 12, 29, tzinfo=timezone.utc))
+        t = locations.build_point(z, {"utc_offset_seconds": -14400}, None, None, None,
+                                  datetime(2026, 12, 30, 1, 0, tzinfo=timezone.utc), [])["today"]
+        self.assertEqual((t["date"], t["sun"]["day"], t["night"]["day"]), ("2026-12-29",) * 3)
+        # The file stands until the next build: two minutes before nautical dawn it names the coming night.
+        t = locations.build_point(z, {"utc_offset_seconds": -14400}, None, None, None,
+                                  datetime(2026, 12, 30, 9, 53, tzinfo=timezone.utc), [])["today"]
+        self.assertEqual(t["night"]["day"], "2026-12-30")
 
     def test_an_expired_taf_is_never_shown_and_a_current_one_carries_its_times(self):
         doc = self._doc()
@@ -1997,6 +2425,20 @@ class PopupPageTests(unittest.TestCase):
         self.assertNotIn("Observed now", js)
         self.assertNotIn("age_min", js)
 
+    def test_each_part_says_whether_it_is_measured_forecast_or_computed(self):
+        js = self.JS.read_text(encoding="utf-8")
+        for heading, key, word in (("Latest METAR ${tag}", "metar", "Measured"), ("TAF", "taf", "Official forecast"),
+                                   ("Ensemble outlook", "ens", "Forecast"), ("Sun and moon", "sun", "Computed"),
+                                   ("Forecast and the past week", "det", "Forecast")):
+            self.assertIn(heading + '${sourceTag("' + key + '")}', js)
+            self.assertIn(f'  {key}: ["{word}", "', js)
+        self.assertIn("Tonight’s light is computed from the positions of the sun and the moon.", build_site.INDEX_HTML)
+
+    def test_glossary_links_go_to_the_shared_glossary(self):
+        links = re.findall(r'href="https://theintelligence\.company/glossary/(#[a-z-]+)?"', build_site.INDEX_HTML)
+        self.assertEqual(set(links), {"", "#ensemble-forecast", "#gefs", "#ecmwf", "#illumination", "#indicative-limit",
+                                      "#utc", "#likelihood", "#isr"})
+
     def test_metar_age_and_taf_validity_are_worked_out_when_the_page_is_read(self):
         import shutil
         import subprocess
@@ -2134,7 +2576,7 @@ class ThunderstormTests(unittest.TestCase):
         p = fc["features"][1]["properties"]
         self.assertEqual([e for e in contract.check(fc["features"][1], regs) if e[1] == "error"], [])
         self.assertEqual((p["measures"]["driver_hazard"], p["tier"], p["method_version"]),
-                         ("tstorm", "routine", "vis-ensemble-1.3"))
+                         ("tstorm", "routine", "vis-ensemble-1.4"))
         self.assertIn("CAPE >= 1000 J/kg with precipitation >= 1 mm/h", p["summary"])
         self.assertIn("on trial, so this Amber shows as Yellow", p["summary"])
         rule = p["resolution"]["rule"]

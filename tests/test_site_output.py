@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "doctrine" / "kit" / "python"))
 sys.path.insert(0, str(ROOT / "tests"))
 import build_site  # noqa: E402
+import eval_visibility  # noqa: E402
 import feed_v2  # noqa: E402
 import forecast  # noqa: E402
 import locations  # noqa: E402
@@ -246,6 +248,98 @@ class MissingModelDataTests(unittest.TestCase):
         fc = feed_v2.build_feed(doc)
         self.assertEqual(len(fc["features"]) - 1 + len(fc["dropped"]), len(points))
         self.assertTrue(any(d["id"].endswith(f":zone:{points[1]['id']}") for d in fc["dropped"]), fc["dropped"])
+
+
+class EvaluationPageTests(unittest.TestCase):
+    """site/visibility-evaluation.html shows what tools/eval_visibility.py computes from the public stores."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.saved = json.loads(eval_visibility.RESULTS.read_text(encoding="utf-8"))
+        cls.html = eval_visibility.PAGE.read_text(encoding="utf-8")
+
+    def test_the_command_still_gives_the_saved_figures(self):
+        # Fails if a stored line changes or a change to the scoring code moves a published figure.
+        self.assertEqual(eval_visibility.compute(), self.saved)
+
+    def test_the_page_is_the_saved_figures(self):
+        self.assertEqual(eval_visibility.page(self.saved), self.html)
+        for row in eval_visibility.result_rows(self.saved) + eval_visibility.station_rows(self.saved):
+            for value in row:
+                self.assertIn(f">{value}<", self.html)
+
+    def test_the_counts_add_up(self):
+        r = self.saved
+        n = lambda k: r[k]["forecasts"]  # noqa: E731
+        self.assertEqual(n("hits") + n("false_alarms"), n("warnings"))
+        self.assertEqual(n("hits") + n("misses"), n("events"))
+        self.assertEqual(sum(b["n"] for b in r["score"]["reliability"]), n("resolved"))
+        self.assertEqual(sum(b["events"] for b in r["score"]["reliability"]), n("events"))
+        self.assertEqual(sum(s["forecasts"] for s in r["by_station"]) + r["other_stations"]["forecasts"], n("resolved"))
+        self.assertEqual(sum(s["events"] for s in r["by_station"]), n("events"))
+        self.assertEqual(sum(s["hits"] for s in r["by_station"]), n("hits"))
+        self.assertEqual(sum(s["forecasts"] for s in r["by_rule"]), n("resolved"))
+        self.assertEqual(sum(s["hits"] for s in r["by_rule"]), n("hits"))
+
+    def test_the_page_meets_the_sites_rules_and_is_linked(self):
+        self.assertNotIn("style=", self.html)                     # the CSP allows no inline style or script
+        self.assertNotRegex(self.html, r"<script(?![^>]*\bsrc=)")
+        for ref in re.findall(r'(?:href|src)="([^"#:]+)"', self.html):
+            if ref != "./" and not ref.startswith("./#"):
+                self.assertTrue((ROOT / "site" / ref).exists(), ref)
+        self.assertIn(eval_visibility.URL + "</loc>", (ROOT / "site" / "sitemap.xml").read_text(encoding="utf-8"))
+        self.assertIn(eval_visibility.URL, (ROOT / "README.md").read_text(encoding="utf-8"))
+        self.assertIn('href="visibility-evaluation.html"', (ROOT / "tools" / "build_site.py").read_text(encoding="utf-8"))
+
+
+class PageFaultTests(unittest.TestCase):
+    """Faults a reader could see on the page: small text, a blank tail on a phone, HTML codes shown as text."""
+
+    def sheets(self):
+        return {"style.css": build_site.STYLE_CSS,
+                **{n: (ROOT / "site" / n).read_text(encoding="utf-8") for n in ("swx.css", "locdetail.css", "eval.css")}}
+
+    def test_no_rule_sets_text_under_12_px(self):
+        for name, css in self.sheets().items():
+            sizes = re.findall(r"font(?:-size)?:\s*(?:\d+ )?([\d.]+)(px|rem|em)", css)
+            self.assertTrue(sizes, name)
+            for n, unit in sizes:
+                px = float(n) * (1 if unit == "px" else 16)
+                self.assertGreaterEqual(px, 12, f"{name}: {n}{unit}")
+
+    def test_the_table_box_contains_its_screen_reader_text(self):
+        # .sr is absolute, so without a positioned box it stretched the phone page about 4,700 px past the footer.
+        rule = re.search(r"\n\.table-wrap \{(.*?)\}", build_site.STYLE_CSS, re.S).group(1)
+        self.assertIn("position: relative", rule)
+
+    def test_space_weather_credits_are_not_escaped_twice(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        js = (ROOT / "site" / "swx.js").read_text(encoding="utf-8")
+        esc = re.search(r"^(?:const|function) esc\b.*$", js, re.M).group(0)
+        lines = re.search(r"^  const cr = .*\n  \$\(\"swx-credit\"\)\.textContent = .*$", js, re.M).group(0)
+        code = (esc + "\nconst box = {}; const $ = () => box;\nconst doc = {credits: [{credit: 'the \"Gannon Storm\" list'}]};\n"
+                + lines + "\nconsole.log(box.textContent);")
+        r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('the "Gannon Storm" list', r.stdout)
+        self.assertNotIn("&quot;", r.stdout)
+
+    def test_the_card_says_what_is_stored_and_until_when(self):
+        html = build_site.verification_html({"rules": {}, "scores": [{
+            "hazard": "wind", "level": "amber", "lead_days": "all", "threshold": 65.0, "unit": "km/h", "n": 1, "events": 0}]})
+        self.assertNotIn("every observation", html)
+        self.assertIn("stop at 7 December 2026", html)
+        days = sorted(p.relative_to(ROOT / "history" / "metar").as_posix()
+                      for p in (ROOT / "history" / "metar").rglob("*.jsonl"))
+        if days:      # the build restores later days beside the public ones, so only the public tree is compared
+            self.assertIn("2026/12/07.jsonl", days)
+
+    def test_the_readme_links_the_live_site_and_the_scores(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("Planned at", text)
+        self.assertIn("https://vis.theintelligence.company/#skill", text)
 
 
 class KeptScoresTests(unittest.TestCase):

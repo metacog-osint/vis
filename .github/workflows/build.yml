@@ -61,7 +61,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.skip != 'yes'
     runs-on: ubuntu-latest
-    timeout-minutes: 25  # the archive restore and the METAR fetch took 13 of the old 15 minutes on 7 Dec 2026
+    timeout-minutes: 75  # a build takes under 25; the rest is for the archive step's wait for GitHub's request limit
     permissions:
       contents: write  # the history step commits history/log, history/state.json and history/verify to main
     steps:
@@ -210,9 +210,12 @@ jobs:
             fi
           done
           echo "::error::Cloudflare Pages deploy failed three times"; exit 1
+      # A build whose stores were not restored commits only the space weather record: main keeps its last good log,
+      # state.json and verification stores, and the next build logs the changes since then.
       - name: Commit history/
         env:
           GH_TOKEN: ${{ github.token }}
+          STORES: ${{ steps.stores.outcome }}
         run: |
           # The checkout kept no credentials, so git gets the token for this step only, through its environment
           # (GIT_CONFIG_*): it is never written to .git/config and never appears on a command line.
@@ -228,7 +231,11 @@ jobs:
             git fetch -q --depth=1 origin main && git reset -q --mixed FETCH_HEAD || { sleep $((i * 15)); continue; }
             # The kit's history log and state, and the verification stores (other programs read pairs.jsonl and
             # observed.jsonl on main). The METAR store lives in the private archive only.
-            git add history/log history/state.json history/verify
+            if [ "$STORES" = "success" ]; then
+              git add history/log history/state.json history/verify
+            else
+              echo "::warning::the stores were not restored this build, so history/log, state.json and history/verify are not committed"
+            fi
             # The space weather forecast record (tools/swx.py): small, append-only, and absent until its first run.
             if [ -d history/swx ]; then git add history/swx; fi
             git diff --cached --quiet -- history && { echo "history: nothing new"; exit 0; }
@@ -264,6 +271,7 @@ jobs:
           HISTORY: ${{ steps.history.outcome }}
           STORES: ${{ steps.stores.outcome }}
           DEPLOYED: ${{ steps.deploy.outputs.deployed }}
+          TIC_ARCHIVE_RATE_WAIT: "2700"   # seconds; the site is already deployed, so wait for the request limit
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::error::secret TIC_ARCHIVE_TOKEN is not set, so history/, this build's forecast and site/ did not reach the private archive"; exit 1

@@ -13,11 +13,13 @@ import sys
 import tempfile
 import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import feed_v2  # noqa: E402
+import forecast  # noqa: E402
 import gefs  # noqa: E402
 import locations  # noqa: E402
 import verify  # noqa: E402
@@ -65,28 +67,29 @@ INDEX_HTML = """<!doctype html>
       <div>
         <p class="eyebrow">The Intelligence Company · Physical Environment</p>
         <h1>Vis <span class="sub">Operational weather &amp; illumination</span></h1>
-        <p class="lede">How likely the next seven days’ weather is to degrade operations at a reference airfield or port in each conflict zone, from up to 82 ensemble members (NOAA GEFS 31, ECMWF IFS 51), and tonight’s light.</p>
-        <p class="caveat">These are forecasts with indicative thresholds, not an official forecast and not for flight planning. <a href="https://github.com/metacog-osint/vis/blob/main/doctrine/method.md" rel="noopener">How Vis reads them</a>.</p>
+        <p class="lede">How likely the next seven days’ weather is to degrade operations at a reference airfield or port in each conflict zone, from up to 82 <a href="https://theintelligence.company/glossary/#ensemble-forecast">ensemble members</a> (NOAA <a href="https://theintelligence.company/glossary/#gefs">GEFS</a> 31, <a href="https://theintelligence.company/glossary/#ecmwf">ECMWF</a> IFS 51), and tonight’s <a href="https://theintelligence.company/glossary/#illumination">light</a>.</p>
+        <p class="caveat">These are forecasts with <a href="https://theintelligence.company/glossary/#indicative-limit">indicative thresholds</a>, not an official forecast and not for flight planning. <a href="https://github.com/metacog-osint/vis/blob/main/doctrine/method.md" rel="noopener">How Vis reads them</a>.</p>
         <p class="swx-line" data-tic-swx data-effect="hf" hidden></p>
         <details class="terms" id="terms">
           <summary>Terms on this page</summary>
           <dl>
             <dt>Ensemble members</dt><dd>One model run many times from slightly different starting conditions. The share of members that reach a threshold is the percentage shown.</dd>
             <dt>GEFS, ECMWF IFS</dt><dd>NOAA’s Global Ensemble Forecast System (31 members) and the European Centre for Medium-Range Weather Forecasts’ Integrated Forecasting System ensemble (51 members).</dd>
-            <dt>00Z, 12Z, UTC</dt><dd>Times in Coordinated Universal Time (Z, “Zulu”). Each day column is a UTC day.</dd>
-            <dt>ICD 203 term</dt><dd>The fixed likelihood words of the US intelligence community’s analytic standards (Intelligence Community Directive 203), such as “very unlikely” for 5 to 20%.</dd>
+            <dt>00Z, 12Z, <a href="https://theintelligence.company/glossary/#utc">UTC</a></dt><dd>Times in Coordinated Universal Time (Z, “Zulu”). Each day column is a UTC day.</dd>
+            <dt><a href="https://theintelligence.company/glossary/#likelihood">ICD 203 term</a></dt><dd>The fixed likelihood words of the US intelligence community’s analytic standards (Intelligence Community Directive 203), such as “very unlikely” for 5 to 20%.</dd>
             <dt>Green, Yellow, Amber, Red</dt><dd>The UK Met Office’s likelihood-by-impact colours: no significant impact, be aware, be prepared, take action.</dd>
             <dt>ICAO code</dt><dd>The four-letter airport code from the International Civil Aviation Organization, as in UKBB for Kyiv Boryspil.</dd>
             <dt>METAR</dt><dd>An airfield’s routine weather observation report.</dd>
-            <dt>ISR, UAS, VFR</dt><dd>Intelligence, surveillance and reconnaissance; uncrewed aircraft systems (drones); visual flight rules, flying by sight rather than instruments.</dd>
+            <dt><a href="https://theintelligence.company/glossary/#isr">ISR</a>, UAS, VFR</dt><dd>Intelligence, surveillance and reconnaissance; uncrewed aircraft systems (drones); visual flight rules, flying by sight rather than instruments.</dd>
             <dt>JP 3-59</dt><dd>US joint doctrine publication 3-59, Meteorological and Oceanographic Operations.</dd>
             <dt>DRC, M23, NATO</dt><dd>The Democratic Republic of the Congo; the March 23 Movement, an armed group in its east; the North Atlantic Treaty Organization.</dd>
+            <dt>Forecast, computed, measured</dt><dd>Every day column is a forecast from the ensembles. Tonight’s light is computed from the positions of the sun and the moon. A METAR is measured at the station.</dd>
             <dt>Civil dusk and dawn</dt><dd>When the sun is 6° below the horizon, the end and start of usable daylight.</dd>
           </dl>
         </details>
       </div>
       <div class="meta-box">
-        <div id="vis-stamp" class="stamp">Loading forecast…</div>
+        <div id="vis-stamp" class="stamp">Generated <!--VIS-GENERATED--></div>
         <div><span id="time-settings"></span></div>
       </div>
     </div>
@@ -95,35 +98,10 @@ INDEX_HTML = """<!doctype html>
   <main id="main" class="wrap">
     <noscript><p class="noscript">This page needs JavaScript to draw its forecasts.</p></noscript>
     <p id="vis-stale" class="stale" role="status" hidden></p>
+<!--VIS-READING-->
     <!-- Sections row (tic-tabs.js from the hub): one group at a time on a phone, a jumping row wider -->
     <div data-tic-tabs>
     <div id="sec-forecast" data-tab-label="Forecast">
-    <section class="wx-card" id="weather-map" aria-labelledby="wx-title">
-      <div class="wx-top">
-        <div>
-          <h2 id="wx-title">Weather map</h2>
-          <p class="small" id="wx-note">Recent satellite imagery, radar, lightning, the jet stream, snow, smoke and hail, with Vis’s forecast points coloured by its outlook for the current UTC day.</p>
-        </div>
-        <button type="button" id="wx-open" class="wx-btn wx-open">Show the map</button>
-        <div class="wx-loop" id="wx-loop" hidden>
-          <button type="button" id="wx-play" class="wx-btn wx-play">Play loop</button>
-          <input type="range" id="wx-frame" min="0" max="0" value="0" disabled aria-label="Frame">
-          <span id="wx-time" class="mono wx-time" aria-live="polite">–</span>
-        </div>
-      </div>
-      <div id="wx-body" hidden>
-        <div class="wx-controls">
-          <div id="wx-products" class="wx-products" role="group" aria-label="Imagery"></div>
-        </div>
-        <div id="wx-overlays" class="wx-overlays" role="group" aria-label="Overlays"><label class="wx-check"><input type="checkbox" id="wx-points" checked> Forecast points</label></div>
-        <p id="wx-otime" class="small wx-otime" hidden></p>
-        <div id="wx-map" class="wx-map" role="region" aria-label="Weather map"></div>
-        <ul id="wx-overlay-notes" class="small wx-notes" hidden></ul>
-        <p id="wx-status" class="small wx-status" role="status" hidden></p>
-      </div>
-      <p class="small wx-foot">The map loads only when you open it (about 2 MB of imagery); a loop loads only when you press Play. What it shows was measured, then reached the map later: NASA’s GOES and Himawari imagery about an hour after the scan, Meteosat about 30 minutes, radar a few minutes, IMERG precipitation several hours, the night band and night lights a day or two. Each frame names its own time. Jet stream, snow, smoke and hail come from the last site build. Not for flight planning.</p>
-    </section>
-
     <section class="legend-bar" aria-label="Colour key">
       <div class="matrix-pills">
         <span class="pill col-green"><b>Green</b> · No significant impact</span>
@@ -132,6 +110,7 @@ INDEX_HTML = """<!doctype html>
         <span class="pill col-red"><b>Red</b> · Take action</span>
       </div>
       <div class="chips-note">
+        <span class="chips-hint phone-only">Each row is one forecast point and its seven days: G is Green, Y Yellow, A Amber and R Red. Select the row to read each day.</span>
         <span class="chips-hint">Select a forecast point’s name for its forecast, charts and climate.</span>
         <span class="chip chip-conf" title="Set by rule from the forecast centres that supply the hazard: moderate when both NOAA and ECMWF do, low when only one does (visibility comes from NOAA alone, low cloud from ECMWF alone, and a centre whose run is over 24 hours old is left out). It goes no higher until the forecasts' calibration is measured: the scores against METARs in “Measured skill” have started, and most of their rows are still too few to read.">Confidence: moderate with two centres, low with one (set by rule, not from the scores)</span>
       </div>
@@ -139,11 +118,35 @@ INDEX_HTML = """<!doctype html>
 
     <!-- A window about ten rows tall that scrolls, header kept in view, with "Show all" (tic-fold.js from the hub) -->
     <div class="table-wrap" tabindex="0">
-      <table id="vis-table" class="vis-table" data-tic-fold aria-label="Seven-day operational weather and illumination by zone">
-        <thead id="vis-thead"></thead>
-        <tbody id="vis-tbody"></tbody>
+      <table id="vis-table" class="vis-table" role="table" data-tic-fold aria-label="Seven-day operational weather and illumination by zone">
+        <thead id="vis-thead" role="rowgroup"></thead>
+        <tbody id="vis-tbody" role="rowgroup"></tbody>
       </table>
     </div>
+
+    <section class="wx-card" id="weather-map" aria-labelledby="wx-title">
+      <div class="wx-top">
+        <h2 id="wx-title">Weather map</h2>
+        <button type="button" id="wx-open" class="wx-btn wx-open">Show the map (about 2 MB)</button>
+        <div class="wx-loop" id="wx-loop" hidden>
+          <button type="button" id="wx-play" class="wx-btn wx-play">Play loop</button>
+          <input type="range" id="wx-frame" min="0" max="0" value="0" disabled aria-label="Frame">
+          <span id="wx-time" class="mono wx-time" aria-live="polite">–</span>
+        </div>
+      </div>
+      <div id="wx-body" hidden>
+        <p class="small" id="wx-note">Recent satellite imagery, radar, lightning, the jet stream, snow, smoke and hail, with Vis’s forecast points coloured by its outlook for the current UTC day.</p>
+        <div class="wx-controls">
+          <div id="wx-products" class="wx-products" role="group" aria-label="Imagery"></div>
+        </div>
+        <div id="wx-overlays" class="wx-overlays" role="group" aria-label="Overlays"><label class="wx-check"><input type="checkbox" id="wx-points" checked> Forecast points</label></div>
+        <p id="wx-otime" class="small wx-otime" hidden></p>
+        <div id="wx-map" class="wx-map" role="region" aria-label="Weather map"></div>
+        <ul id="wx-overlay-notes" class="small wx-notes" hidden></ul>
+        <p id="wx-status" class="small wx-status" role="status" hidden></p>
+        <p class="small wx-foot">A loop loads only when you press Play. What it shows was measured, then reached the map later: NASA’s GOES and Himawari imagery about an hour after the scan, Meteosat about 30 minutes, radar a few minutes, IMERG precipitation several hours, the night band and night lights a day or two. Each frame names its own time. Jet stream, snow, smoke and hail come from the last site build. Not for flight planning.</p>
+      </div>
+    </section>
     </div>
 
     <div id="sec-space" data-tab-label="Space weather">
@@ -186,7 +189,7 @@ INDEX_HTML = """<!doctype html>
         <tbody id="swx-tbody"></tbody>
       </table>
     </div>
-    <p class="small" id="swx-credit"></p>
+    <p class="small">The credits for this data are in <a href="#sources">Sources</a>.</p>
     </div>
     <section class="method-grid" aria-label="Space weather rules and forecast check">
       <div class="card">
@@ -216,7 +219,8 @@ INDEX_HTML = """<!doctype html>
           <li><b>Reference points:</b> each zone is forecast at a named airfield or port (its ICAO code is shown), not at the zone’s geographic centre, which can sit on a mountain range or in empty desert. Most zones also have an alternate airfield or port, forecast as a row of its own. The codes also let each forecast be checked against the station’s METAR reports (see “Measured skill” below).</li>
           <li><b>Likelihood and colour:</b> a percentage is the share of ensemble members that reach a threshold, each model weighted equally (its own share is shown beside it), given with its ICD 203 term. Most hazards use both models; visibility uses GEFS’s 31 and low cloud ECMWF’s 51, because each model publishes only one of them. The low ceiling trial uses GEFS’s 31, read from NOAA’s own files on AWS Open Data, since neither ensemble on Open-Meteo carries cloud base. Colours follow the UK Met Office likelihood-by-impact matrix.</li>
           <li><b>What sets a cell’s colour:</b> each hazard has an amber and a more severe red threshold, and the colour comes from the chance of reaching either one. Yellow: at least 20% for the amber threshold, or at least 5% for the red one. Amber: at least 45% for amber, or 20% for red. Red: at least 45% for red. A severe outcome therefore colours a cell at a low chance, and the line names the threshold behind the colour. Example: “Low cloud cover ≥ 95 %: Very unlikely · 6% (severe threshold)” is Yellow, because 6% is above the 5% needed for the severe threshold. The day’s colour is its worst hazard. Low cloud cover, and visibility and the low ceiling while they are on trial, never go above Yellow.</li>
-          <li><b>Tonight’s light:</b> sunset, civil dusk and dawn and the next sunrise, the moon’s phase and lit fraction at local midnight, and low-light dark: the time with the sun more than 12° below the horizon and the moon down or under a quarter lit. Each time shows the point’s local time, then yours.</li>
+          <li><b>Where each part comes from:</b> the day columns are forecasts, so they give a chance and do not report what happened. Tonight’s light is computed from the positions of the sun and the moon, and cloud can still hide the moon. In a point’s detail, a label beside each heading says whether the part is measured, forecast or computed.</li>
+          <li><b>Tonight’s light:</b> sunset, civil dusk and dawn and the next sunrise, the moon’s phase and lit fraction at local midnight, and low-light dark: the time with the sun more than 12° below the horizon and the moon down or under a quarter lit. It is the night under way at the point, or the next one once that night’s darkness has ended. Each time shows the point’s local time, then yours.</li>
           <li><b>A point’s detail:</b> select its name to open its latest METAR and TAF, a deterministic forecast for the next 7 days beside the past 7, today against its 1991–2020 normal and the records since 1991 for the date, sun and moon for the week, its elevation and Köppen climate class. The detail forecast is a single best-estimate model run and can differ from the ensemble colours, which stay the product.</li>
         </ul>
       </div>
@@ -255,7 +259,8 @@ INDEX_HTML = """<!doctype html>
           <li><b>Point detail forecast:</b> <a href="https://open-meteo.com/en/docs" rel="noopener">Open-Meteo Forecast API</a> (best-match national and global models), CC BY 4.0, free for non-commercial use.</li>
           <li><b>Climatology:</b> ERA5 reanalysis through <a href="https://open-meteo.com/en/docs/historical-weather-api" rel="noopener">Open-Meteo’s Historical Weather API</a>, CC BY 4.0; contains modified Copernicus Climate Change Service information <!--VIS-C3S-YEAR-->; neither the European Commission nor ECMWF is responsible for any use that may be made of the Copernicus information or data it contains. Normals 1991–2020; records since 1991, for the 25 km grid cell, not the station.</li>
           <li><b>Elevation:</b> Copernicus DEM GLO-90 through Open-Meteo’s Elevation API.</li>
-          <li><b>Space weather:</b> <a href="https://noisefloor.theintelligence.company/" rel="noopener">Noisefloor</a>’s published record (<a href="https://noisefloor.theintelligence.company/data/swx/current.json" rel="noopener">contract nf-swx/1</a>), which carries the NOAA Space Weather Prediction Center’s forecast and measurements (US Government work, public domain) and derived values of the European Space Agency’s modelled scintillation nowcast (Data provided by the European Space Agency (ESA) as part of its Space Safety Programme (S2P). © ESA). <b>Magnetic latitude:</b> computed by Vis from the International Geomagnetic Reference Field, 14th generation (IAGA; coefficients from NOAA NCEI).</li>
+          <li><b>Space weather:</b> <a href="https://noisefloor.theintelligence.company/" rel="noopener">Noisefloor</a>’s published record (<a href="https://noisefloor.theintelligence.company/data/swx/current.json" rel="noopener">contract nf-swx/1</a>), which carries the NOAA Space Weather Prediction Center’s forecast and measurements (US Government work, public domain) and derived values of the European Space Agency’s modelled scintillation nowcast (Data provided by the European Space Agency (ESA) as part of its Space Safety Programme (S2P). © ESA). <b>Magnetic latitude:</b> computed by Vis from the International Geomagnetic Reference Field, 14th generation (IAGA; coefficients from NOAA NCEI).
+            <details class="terms"><summary>Credits carried in the space weather file</summary><p class="small" id="swx-credit">The credits load with the space weather outlook.</p></details></li>
           <li><b>Zones:</b> Watchfloor’s conflict zones. <b>Reference points:</b> chosen by Vis (<a href="https://github.com/metacog-osint/vis/blob/main/config/points.json" rel="noopener">list</a>).</li>
           <li><b>Fonts:</b> IBM Plex, SIL Open Font License.</li>
         </ul>
@@ -280,15 +285,16 @@ INDEX_HTML = """<!doctype html>
   </dialog>
 
   <footer class="wrap site-foot">
-    <p>A project of <a href="https://theintelligence.company">The Intelligence Company</a>. Forecast generated <span id="vis-asof">…</span>. <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a> (GNU AGPL-3.0). Weather data: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (CC BY 4.0), from NOAA GEFS and ECMWF IFS. Map imagery: NASA GIBS, EUMETSAT, NOAA and ECCC. <a href="#about">About and limits</a> · <a href="#sources">Sources</a>. <a href="https://theintelligence.company/tradecraft/">Tradecraft</a>.</p>
+    <p>A project of <a href="https://theintelligence.company">The Intelligence Company</a>. Forecast generated <span id="vis-asof"><!--VIS-GENERATED--></span>. <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a> (GNU AGPL-3.0). Weather data: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (CC BY 4.0), from NOAA GEFS and ECMWF IFS. Map imagery: NASA GIBS, EUMETSAT, NOAA and ECCC. <a href="#about">About and limits</a> · <a href="#sources">Sources</a>. <a href="https://theintelligence.company/tradecraft/">Tradecraft</a>.</p>
     <nav class="tic-data" aria-label="Data and downloads"><span class="tic-data-k">Data and downloads</span>
       <a href="data/feed.geojson">Feed (GeoJSON)</a>
       <a href="data/forecast.json">Forecast data (JSON)</a>
       <a href="data/locations.json">Locations (JSON)</a>
       <a href="data/verification.json">Scores (JSON)</a>
       <a href="data/swx.json">Space weather outlook (JSON)</a>
-      <a href="https://github.com/metacog-osint/vis/tree/main/history" rel="noopener">Observations and scored forecasts</a>
-      <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a></nav>
+      <a href="https://github.com/metacog-osint/vis/tree/main/history" rel="noopener">Scored forecasts and outcomes</a>
+      <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a>
+      <a href="https://theintelligence.company/glossary/">Plain-language glossary</a></nav>
     <p class="subscribe">Subscribe: <a href="feeds/feed.xml">every new forecast and level change</a> (Atom;
       <a href="feeds/feed.json">JSON Feed</a>), <a href="feeds/warnings.xml">Amber and Red forecasts only</a>, or one
       point's own feed, listed in <a href="feeds/index.json">feeds/index.json</a>. Forecasts, not official warnings.</p>
@@ -302,6 +308,7 @@ INDEX_HTML = """<!doctype html>
   <script type="module" src="vis.js"></script>
   <script type="module" src="wxmap.js"></script>
   <script type="module" src="swx.js"></script>
+  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "b57ed2949a6842e5a45837b0b6f8aef2", "spa": false}'></script>
 </body>
 </html>
 """
@@ -348,7 +355,7 @@ body {
 }
 .eyebrow {
   margin: 0 0 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -368,6 +375,7 @@ h1 .sub {
   color: var(--muted);
   margin-left: 8px;
 }
+.lede a { color: inherit; }
 .lede {
   margin: 0;
   max-width: 780px;
@@ -389,6 +397,13 @@ h1 .sub {
 }
 .meta-box a { color: var(--accent); text-decoration: none; }
 .meta-box a:hover { text-decoration: underline; }
+/* Today's reading: the plain answer above the table, written by tools/build_site.py from the forecast and the scores */
+.reading { margin: 16px 0; padding: 14px 18px; background: var(--card); border: 1px solid var(--rule); border-left: 4px solid var(--accent); border-radius: 6px; }
+.reading h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+.reading p { margin: 0 0 6px; max-width: 900px; font-size: 15px; }
+.reading p:last-child { margin-bottom: 0; }
+.reading a { color: var(--accent); }
+.reading .pill { padding: 0 7px; font-size: inherit; font-weight: 600; }
 .legend-bar {
   display: flex;
   justify-content: space-between;
@@ -420,6 +435,7 @@ h1 .sub {
   color: var(--ink);
 }
 .table-wrap {
+  position: relative;   /* holds the .sr text inside the box; without it that text stretches the page below the footer */
   overflow-x: auto;
   background: var(--card);
   border: 1px solid var(--rule);
@@ -452,7 +468,7 @@ h1 .sub {
 .station-meta {
   display: block;
   font-family: "IBM Plex Mono", monospace;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--muted);
   margin-top: 2px;
@@ -464,7 +480,7 @@ h1 .sub {
   margin-bottom: 2px;
 }
 .driver-line {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.35;
 }
 .night-cell {
@@ -511,14 +527,19 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
 .rel-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .rel-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
 .rel-dot:hover { fill: var(--ink); }
-.rel-tick { fill: var(--muted); font-size: 10.5px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
-.rel-axis { fill: var(--muted); font-size: 11px; }
+.rel-rest { fill: var(--card); stroke: var(--ink); stroke-width: 1.5; }
+.rel-note { margin: 4px 0 0; }
+.skill-result { margin: 0 0 8px; max-width: 900px; }
+#skill details.terms { max-width: none; margin: 8px 0; }
+table.skill caption { text-align: left; font-weight: 600; padding: 2px 0 6px; }
+.rel-tick { fill: var(--muted); font-size: 12px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.rel-axis { fill: var(--muted); font-size: 12px; }
 .thresh-list { margin: 0; padding-left: 18px; font-size: 13px; }
 .thresh-list li { margin-bottom: 6px; }
-.cig-reach { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 11px;
+.cig-reach { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 12px;
   color: var(--ink); text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
 .reach-head { display: block; margin: 6px 0 2px; }
-.no-metar { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 11px;
+.no-metar { display: block; margin-top: 3px; font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 12px;
   color: var(--muted); cursor: help; }
 .reach-list { margin: 2px 0 0; padding-left: 18px; }
 .reach-list li { margin-bottom: 3px; }
@@ -531,11 +552,11 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
 /* Footer row for data and code links (hub tic-shell.css v1.1, ideas#84), in Vis's colours */
 .tic-data { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 16px 0 8px; padding-top: 12px;
   border-top: 1px solid var(--rule); font-size: 0.85rem; line-height: 1.4; }
-.tic-data-k { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.tic-data-k { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .tic-data a { display: inline-flex; align-items: center; min-height: 24px; text-decoration: underline; text-underline-offset: 2px; }
 .tic-data a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 @media (max-width: 760px) { .tic-data { gap: 2px 14px; } .tic-data-k { flex-basis: 100%; } }
-.card a { color: var(--accent); }
+.card a, .swx-line a { color: var(--accent); }
 .stale {
   margin: 14px 0 0;
   padding: 9px 12px;
@@ -557,18 +578,18 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
   background: var(--card);
   border: 1px solid var(--rule);
   border-radius: 6px;
-  padding: 14px 16px 10px;
+  padding: 10px 16px;
   margin: 16px 0 4px;
 }
-.wx-card h2 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+.wx-card h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .wx-top {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }
-.wx-top .small { max-width: 760px; }
+#wx-note { max-width: 760px; margin-top: 8px; }
 .wx-loop { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wx-loop input[type=range] { width: 150px; accent-color: var(--accent); }
 .wx-time { font-size: 12px; color: var(--muted); min-width: 12ch; }
@@ -606,7 +627,7 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
   border: 1px solid var(--rule);
 }
 .wx-map .leaflet-container, .wx-map.leaflet-container { background: #101C2C; font: 12px/1.4 "IBM Plex Sans", system-ui, sans-serif; }
-.wx-map .leaflet-control-attribution { font-size: 10.5px; max-width: 70%; }
+.wx-map .leaflet-control-attribution { font-size: 12px; max-width: 70%; }
 .wx-map .leaflet-popup-content { font-size: 12.5px; }
 .wx-status { margin: 8px 0 0; color: #5A2C00; }
 .wx-status[hidden] { display: none; }
@@ -632,6 +653,39 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
   white-space: nowrap;
   border: 0;
 }
+/* The forecast table on a phone: a row is the point's name and seven day colours, and opens to the full text of each
+   day (.open, set by the page script). Wider screens show the whole table, so these parts are hidden there. */
+.phone-only, .row-open, .day-letter, .day-name { display: none; }
+@media (max-width: 760px) {
+  .phone-only { display: block; }
+  .chips-note { display: grid; gap: 6px; }
+  #vis-table, #vis-table tbody { display: block; }
+  #vis-table thead { display: block; position: sticky; top: 0; z-index: 2; background: var(--card); }
+  #vis-table tr { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+  #vis-table thead th { padding: 4px 0; text-align: center; font-size: 12px; line-height: 1.25; }
+  #vis-table thead th .wd { display: block; }
+  #vis-table thead th .station-meta { display: none; }
+  #vis-table thead th:first-child, #vis-table thead th:last-child,
+  #vis-table tr:not(.open) .day-word, #vis-table tr:not(.open) .driver-line { position: absolute; width: 1px; height: 1px;
+    margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  #vis-table tbody tr { padding: 6px 0 8px; border-top: 1px solid var(--rule); }
+  #vis-table tbody th { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    column-gap: 8px; min-width: 0; padding: 2px 0; border: 0; background: none; }
+  #vis-table tbody th .station-meta { grid-column: 1; }
+  #vis-table .row-open { display: inline-flex; grid-column: 2; grid-row: 1 / span 2; align-items: center; min-height: 44px;
+    padding: 4px 10px; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent); background: var(--card);
+    border: 1px solid var(--rule); border-radius: 6px; cursor: pointer; }
+  #vis-table .row-open::after { content: "+"; margin-left: 6px; }
+  #vis-table .open .row-open::after { content: "−"; }
+  #vis-table .row-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #vis-table .day-cell { min-width: 0; }
+  #vis-table tr:not(.open) .day-cell { padding: 5px 0; text-align: center; cursor: pointer; }
+  #vis-table tr:not(.open) .day-head { margin: 0; font-size: 13px; }
+  #vis-table tr:not(.open) .day-letter { display: inline; }
+  #vis-table tr:not(.open) .night-cell, #vis-table tr:not(.open) .row-more { display: none; }
+  #vis-table .open .day-cell, #vis-table .open .night-cell { grid-column: 1 / -1; min-width: 0; }
+  #vis-table .open .day-name { display: inline; }
+}
 /* Skip link and noscript line (ideas#300) */
 .skip { position: absolute; left: -9999px; top: 8px; z-index: 100; background: var(--card); color: var(--accent); padding: 6px 10px; border: 1px solid var(--rule); border-radius: 4px; }
 .skip:focus { left: 8px; }
@@ -639,7 +693,7 @@ table.skill tr.skill-all td { border-top: 2px solid var(--rule); font-weight: 50
 """
 
 VIS_JS = """import { likelihoodLabel } from "./vendor/tic-doctrine.js";
-import { setup as setupDetail } from "./locdetail.js";
+import { setup as setupDetail, tonight } from "./locdetail.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -652,6 +706,7 @@ function fmtDay(iso) {
   const d = new Date(iso + "T00:00:00Z");
   return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
+const fmtHead = (iso) => fmtDay(iso).replace(/^(\\w+) /, '<span class="wd">$1</span> ');   // a phone puts the weekday on its own line
 
 const T = window.TicTime;
 // Two runs a day, but GitHub starts scheduled runs late on this account (gaps of up to about 16 hours measured,
@@ -684,6 +739,8 @@ function timePair(iso, tz) {
 const when = (g) => (T ? T.format(g, { year: true }) : g.replace("T", " ").slice(0, 16) + " UTC");
 
 const RANK = { green: 0, yellow: 1, amber: 2, red: 3 };
+// A day's heading: the colour word, its first letter for a phone's closed row, and the day for a phone's open row.
+const dayHead = (day, word, letter) => `<div class="day-head"><span class="day-name">${esc(fmtDay(day))}: </span><span class="day-word">${esc(word)}</span><span class="day-letter" aria-hidden="true">${esc(letter)}</span></div>`;
 
 // The threshold that explains a hazard's colour under the matrix, and its probability: Amber can come from a 20%
 // chance of the red threshold, Yellow from a 5% chance of it.
@@ -705,17 +762,18 @@ function dayCell(d, hz) {
     const trial = v.capped_from && k === "tstorm" ? ` <span class="small" title="This hazard is on trial and shown at most ${esc(v.colour)}; without the cap this cell would be ${esc(v.capped_from)}.">(on trial: ${esc(v.capped_from)} without the cap)</span>` : "";
     return `<div class="driver-line"><b>${esc(hz[k]?.name || k)}${esc(lim)}</b>: ${esc(term)} · <span class="mono">${Math.round(p * 100)}%</span>${sev}${trial}</div>`;
   });
-  if (d.short) return '<td class="day-cell col-none"><div class="day-head">TOO SHORT</div><div class="driver-line">Too little of this UTC day was left at the build to judge a hazard</div></td>';
-  if (d.colour === "none") return '<td class="day-cell col-none"><div class="day-head">NO DATA</div><div class="driver-line">No model sent values for this day</div></td>';
-  return `<td class="day-cell col-${esc(d.colour)}"><div class="day-head">${esc(d.colour.toUpperCase())}</div>${
+  if (d.short) return `<td role="cell" class="day-cell col-none">${dayHead(d.day, "TOO SHORT", "–")}<div class="driver-line">Too little of this UTC day was left at the build to judge a hazard</div></td>`;
+  if (d.colour === "none") return `<td role="cell" class="day-cell col-none">${dayHead(d.day, "NO DATA", "–")}<div class="driver-line">No model sent values for this day</div></td>`;
+  return `<td role="cell" class="day-cell col-${esc(d.colour)}">${dayHead(d.day, d.colour.toUpperCase(), d.colour[0].toUpperCase())}${
     lines.join("") || '<div class="driver-line">All hazards below Yellow</div>'
   }</td>`;
 }
 
 function nightCell(n, tz) {
+  if (!n) return '<td role="cell" class="night-cell"><div>No current night in this forecast</div></td>';
   const lowH = Math.floor((n.dark_low_light_min || 0) / 60);
   const lowM = (n.dark_low_light_min || 0) % 60;
-  return `<td class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · low-light dark <span class="mono">${lowH}h ${lowM}m</span></div>
+  return `<td role="cell" class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · <span title="The time with the sun more than 12° below the horizon and the moon down or under a quarter lit">low-light dark</span> <span class="mono">${lowH}h ${lowM}m</span></div>
     <div>Sunset ${timePair(n.sunset_dusk, tz)}</div>
     <div>Civil dusk ${timePair(n.civil_dusk, tz)}</div>
     <div>Civil dawn ${timePair(n.civil_dawn, tz)}</div>
@@ -778,17 +836,27 @@ function reachList() {
     .map((x) => `<li><b>${esc(x.z.station)} · ${esc(x.z.icao)}</b>: ${esc(reachCompact(x))}</li>`).join("")}</ul>`;
 }
 
+// Rows opened on a phone, by point id, so a redraw (a new time zone) keeps them open.
+const OPEN = new Set();
+function setRow(tr, on) {
+  const id = tr.id.replace(/^zone-/, "");
+  if (on) OPEN.add(id); else OPEN.delete(id);
+  tr.classList.toggle("open", on);
+  tr.querySelector(".row-open")?.setAttribute("aria-expanded", String(on));
+}
+
 function rowHead(z) {
   // The station opens the point's detail pop-up (locdetail.js); the button carries the point id.
   const btn = `<button type="button" class="loc-open" data-loc="${esc(z.id)}" title="Forecast, charts and climate for ${esc(z.station)}">${esc(z.station)} · ${esc(z.icao)}</button>`;
   const short = reachShort(REACH[z.id]);
-  const mark = short ? `<span class="cig-reach" title="${esc(reachLong(REACH[z.id]))}">${esc(short)}</span>` : "";
-  const nm = z.no_metar_since ? `<span class="no-metar" title="No METAR from this station since ${esc(z.no_metar_since)}, so its forecasts cannot be checked">Not scored: no report since ${esc(z.no_metar_since)}</span>` : "";
-  const meta = `${btn} <span class="mono">(${z.lat.toFixed(2)}, ${z.lon.toFixed(2)})</span>${mark}${nm}`;
+  const mark = short ? `<span class="cig-reach row-more" title="${esc(reachLong(REACH[z.id]))}">${esc(short)}</span>` : "";
+  const nm = z.no_metar_since ? `<span class="no-metar row-more" title="No METAR from this station since ${esc(z.no_metar_since)}, so its forecasts cannot be checked">Not scored: no report since ${esc(z.no_metar_since)}</span>` : "";
+  const meta = `${btn} <span class="mono row-more">(${z.lat.toFixed(2)}, ${z.lon.toFixed(2)})</span>${mark}${nm}`;
+  const open = `<button type="button" class="row-open" aria-expanded="${OPEN.has(z.id)}">Days<span class="sr"> at ${esc(z.station)}</span></button>`;
   if (z.role === "alternate") {
-    return `<th scope="row" class="alt-head"><span class="sr">${esc(z.name)}, </span>Alternate point<span class="station-meta">${meta}</span></th>`;
+    return `<th scope="row" role="rowheader" class="alt-head"><span><span class="sr">${esc(z.name)}, </span>Alternate point</span><span class="station-meta">${meta}</span>${open}</th>`;
   }
-  return `<th scope="row">${esc(z.name)}<span class="station-meta">${meta}</span></th>`;
+  return `<th scope="row" role="rowheader"><span>${esc(z.name)}</span><span class="station-meta">${meta}</span>${open}</th>`;
 }
 
 function limit(h) {                               // "≥ 65 km/h", "≤ 3000 m", "≤ 0 C with ≥ 1 mm/h"
@@ -834,16 +902,16 @@ async function init() {
   const dayHours = doc.zones[0]?.days?.[0]?.hours ?? 24;   // today's column counts only the hours still ahead
   const dayFrom = doc.zones[0]?.days?.[0]?.from;
   const thead = document.getElementById("vis-thead");
-  thead.innerHTML = `<tr><th scope="col">Zone and forecast point</th>${days
-    .map((d, i) => `<th scope="col">${esc(fmtDay(d))}${i === 0 && dayHours < 24 ? `<span class="station-meta">${esc(`from ${T ? T.format(dayFrom) : dayFrom.replace("T", " ") + " UTC"}`)}</span>` : ""}</th>`)
-    .join("")}<th scope="col">Tonight’s light</th></tr>`;
+  thead.innerHTML = `<tr role="row"><th scope="col" role="columnheader">Zone and forecast point</th>${days
+    .map((d, i) => `<th scope="col" role="columnheader">${fmtHead(d)}${i === 0 && dayHours < 24 ? `<span class="station-meta">${esc(`from ${T ? T.format(dayFrom) : dayFrom.replace("T", " ") + " UTC"}`)}</span>` : ""}</th>`)
+    .join("")}<th scope="col" role="columnheader">Tonight’s light</th></tr>`;
 
   const tbody = document.getElementById("vis-tbody");
   tbody.innerHTML = (doc.zones || [])
-    .map((z) => `<tr id="zone-${esc(z.id)}" class="${z.role === "alternate" ? "alt-row" : "ref-row"}">
+    .map((z) => `<tr role="row" id="zone-${esc(z.id)}" class="${z.role === "alternate" ? "alt-row" : "ref-row"}${OPEN.has(z.id) ? " open" : ""}">
         ${rowHead(z)}
         ${(z.days || []).map((d) => dayCell(d, hz)).join("")}
-        ${nightCell(z.days?.[0]?.night || {}, z.tz)}
+        ${nightCell(tonight([z.night_before, ...(z.days || []).map((d) => d.night)]), z.tz)}
       </tr>`)
     .join("");
 
@@ -862,11 +930,25 @@ async function init() {
 
 // A link to a zone's row (#zone-..., from COP) lands before the rows are drawn; land it once they are
 // (19 Nov 2026: every row below the first stopped 1,800 to 3,400 px short).
-function land() {
+function hashTarget() {
   const id = location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : "";
   const el = id ? document.getElementById(id) : null;
+  if (el && el.matches("#vis-tbody > tr")) setRow(el, true);   // on a phone the linked row arrives open
+  return el;
+}
+function land() {
+  const el = hashTarget();
   if (el) el.scrollIntoView({ block: "start" });
 }
+window.addEventListener("hashchange", hashTarget);
+
+// A phone's closed row opens from its button or a tap on its colours; its button closes it.
+document.getElementById("vis-tbody").addEventListener("click", (ev) => {
+  const tr = ev.target.closest("tr");
+  if (!tr) return;
+  if (ev.target.closest(".row-open")) setRow(tr, !tr.classList.contains("open"));
+  else if (ev.target.closest(".day-cell") && !tr.classList.contains("open")) setRow(tr, true);
+});
 
 init().then((doc) => { land(); setupDetail({ hazardList: doc.hazards || [], points: doc.zones || [] }); }, () => {});
 if (T) { T.mountSettings(document.getElementById("time-settings")); T.onChange(() => init()); }
@@ -907,12 +989,13 @@ NOT_FOUND_HTML = """<!doctype html>
 <footer class="wrap site-foot">
   <p>Vis, The Intelligence Company. Public information only, non-commercial. <a href="https://theintelligence.company/tradecraft/">Tradecraft</a>.</p>
 </footer>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "b57ed2949a6842e5a45837b0b6f8aef2", "spa": false}'></script>
 </body>
 </html>
 """
 
 HEADERS = """/*
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://gibs.earthdata.nasa.gov https://view.eumetsat.int https://opengeo.ncep.noaa.gov https://geo.weather.gc.ca https://nowcoast.noaa.gov; connect-src 'self' https://cop.theintelligence.company https://noisefloor.theintelligence.company; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: https://gibs.earthdata.nasa.gov https://view.eumetsat.int https://opengeo.ncep.noaa.gov https://geo.weather.gc.ca https://nowcoast.noaa.gov; connect-src 'self' https://cop.theintelligence.company https://noisefloor.theintelligence.company https://cloudflareinsights.com; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(), camera=(), microphone=()
@@ -927,6 +1010,8 @@ HAZ_NAMES = {"wind": "Strong wind (gusts)", "vis": "Poor visibility (trial)", "h
 # How the "About and limits" list names each hazard tools/verify.py scores (verify.SCORED).
 CHECKED_NAMES = {"wind": "wind", "vis": "visibility", "heat": "heat", "cold": "cold",
                  "ceiling": "the low ceiling trial", "tstorm": "the thunderstorm trial"}
+# The test thresholds' names in the scores table (forecast.TESTS): the level is not an extreme one.
+TEST_NAMES = {"wind": "Wind gusts", "heat": "Heat", "cold": "Cold"}
 # What a thunderstorm row resolves on (tools/verify.py TS_CRITERION, vis-verify/2), short enough for the table.
 TS_SHORT = {"amber": "TS, VCTS or RETS reported", "red": "+TS, TS with hail, or gust ≥ 65 km/h"}
 
@@ -981,7 +1066,7 @@ def _thr(c: dict) -> str:
     return f'{"≤" if c["hazard"] in ("vis", "cold", "ceiling") else "≥"} {c["threshold"]:g} {c.get("unit") or ""}'.strip()
 
 
-# The reliability chart's plot box inside its 250 by 230 viewBox: left, top and side in px.
+# The reliability chart's plot box inside its 256 by 230 viewBox: left, top and side in px.
 REL_X0, REL_Y0, REL_SIDE = 58, 10, 180
 
 
@@ -998,10 +1083,11 @@ def reliability_svg(c: dict) -> str:
     x = lambda p: REL_X0 + REL_SIDE * min(1.0, max(0.0, p))            # noqa: E731
     y = lambda o: REL_Y0 + REL_SIDE * (1 - min(1.0, max(0.0, o)))      # noqa: E731
     n_max = max(b["n"] for b in bands)
+    rest = [b for b in (c.get("without_top_station") or {}).get("reliability") or [] if b.get("n")]
     name = f'{HAZ_NAMES.get(c["hazard"], c["hazard"])} ({c["level"]})'
     label = (f'Reliability chart, {name}: ' + "; ".join(
         f'{b["band"]}, forecast {b["mean_p"]:.0%}, observed {b["observed"]:.0%}' for b in bands) + '.')
-    out = [f'<svg class="rel-svg" viewBox="0 0 250 230" role="img" aria-label="{escape(label, quote=True)}">']
+    out = [f'<svg class="rel-svg" viewBox="0 0 256 230" role="img" aria-label="{escape(label, quote=True)}">']
     for t in (0.0, 0.5, 1.0):
         out.append(f'<line class="rel-grid" x1="{x(t):g}" y1="{y(0):g}" x2="{x(t):g}" y2="{y(1):g}"/>'
                    f'<line class="rel-grid" x1="{x(0):g}" y1="{y(t):g}" x2="{x(1):g}" y2="{y(t):g}"/>'
@@ -1019,6 +1105,12 @@ def reliability_svg(c: dict) -> str:
         out.append(f'<circle class="rel-dot" cx="{x(b["mean_p"]):.1f}" cy="{y(b["observed"]):.1f}" r="{r:.1f}">'
                    f'<title>{escape(b["band"])}: forecast {b["mean_p"]:.0%}, observed {b["observed"]:.0%} '
                    f'({b["n"]:,} forecast{"" if b["n"] == 1 else "s"})</title></circle>')
+    for b in rest:      # hollow diamonds on top: the same bands without the station that holds the most events
+        cx, cy, d = x(b["mean_p"]), y(b["observed"]), 5.5
+        out.append(f'<path class="rel-rest" d="M{cx:.1f} {cy - d:.1f}L{cx + d:.1f} {cy:.1f}L{cx:.1f} {cy + d:.1f}'
+                   f'L{cx - d:.1f} {cy:.1f}Z"><title>{escape(b["band"])}, without that station: forecast '
+                   f'{b["mean_p"]:.0%}, observed {b["observed"]:.0%} ({b["n"]:,} forecast'
+                   f'{"" if b["n"] == 1 else "s"})</title></path>')
     out.append('</svg>')
     return "".join(out)
 
@@ -1031,22 +1123,197 @@ def reliability_html(cells: list[dict]) -> str:
         svg = reliability_svg(c)
         if svg:
             thr = _thr(c)
+            w = c.get("without_top_station") or {}
+            note = (f'<p class="small rel-note">Diamonds leave out {escape(station_name(w["station_left_out"]))}, which '
+                    f'had {w["its_events"]:,} of the {c["events"]:,} events.</p>') if w else ""
             figs.append(f'<figure class="rel-fig"><figcaption>{escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} '
                         f'({escape(c["level"])}{", " + escape(thr) if thr else ""}), {c["n"]:,} forecasts'
-                        f'</figcaption>{svg}</figure>')
+                        f'{" on " + format(c["station_days"], ",") + " station-days" if c.get("station_days") else ""}'
+                        f'</figcaption>{svg}{note}</figure>')
     if not figs:
         return ""
     return ('<h3 class="rel-head">Reliability</h3><p class="small">When Vis gave a probability, how often did the '
             'hazard then happen? Each dot is one ICD 203 likelihood band: across is the average probability Vis '
             'gave, up is how often the station then showed the hazard. On the dashed line the two match. A dot '
             'below the line means the forecasts in that band were too high; above it, too low. Larger dots hold '
-            'more forecasts; hover over a dot for its figures, which are also listed under the charts. Only rows '
-            'with enough forecasts to read are drawn, all lead days together.</p>'
+            'more forecasts. The hollow diamonds show the same bands without the station that had the most events, so '
+            'a chart whose dots and diamonds differ rests largely on one place. The figures are listed under the '
+            'charts. Only rows with enough forecasts to read are drawn, all lead days together.</p>'
             '<div class="rel-charts">' + "".join(figs) + '</div>')
 
 
+def station_name(zone_id: str) -> str:
+    """"Vilnius" for the point id "07_Russia_NATO-EYVI"; the id itself when config/points.json does not have it."""
+    if not _STATIONS:
+        _STATIONS.update({z["id"]: z.get("station") or z["id"] for z in forecast.expand_points(forecast.load_zones())})
+    return _STATIONS.get(zone_id, zone_id)
+
+
+_STATIONS: dict[str, str] = {}
+
+
+def _sgn(v) -> str:
+    return f"{v:+.2f}".replace("-", "−")
+
+
+def _range(pair) -> str:
+    return f"{_sgn(pair[0])} to {_sgn(pair[1])}" if pair else ""
+
+
+def _day(iso) -> str:
+    """"29 December 2026" for "2026-12-29"."""
+    try:
+        d = datetime.strptime(str(iso), "%Y-%m-%d")
+    except ValueError:
+        return str(iso)
+    return f"{d.day} {d:%B %Y}"
+
+
+def _plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
+
+
+def _versus(skill, pair, ref: str) -> str:
+    """How a skill score reads against its reference, with the interval, in words that follow the figures."""
+    word = "better than" if skill > 0 else "worse than" if skill < 0 else "the same as"
+    text = f"{word} {ref} (skill {_sgn(skill)}"
+    if pair:
+        text += f", 95% interval {_range(pair)}"
+        if pair[0] < 0 < pair[1]:
+            text += ", so the sample does not settle it"
+    return text + ")"
+
+
+def skill_result_html(doc: dict) -> str:
+    """The result in sentences, written from the scores at build time, so the words change when the figures do."""
+    from html import escape
+    allrows = {(c["hazard"], c["level"]): c for c in doc["scores"] if c["lead_days"] == "all"}
+    items = []
+    vis = allrows.get(("vis", "red")) or {}
+    if vis.get("readable") and vis.get("brier_skill_vs_sample_climatology") is not None:
+        iv = vis.get("interval") or {}
+        text = (f'<b>Visibility at or below {vis["threshold"]:,.0f} m.</b> These forecasts scored '
+                + _versus(vis["brier_skill_vs_sample_climatology"], iv.get("skill_vs_sample_climatology"),
+                          "giving every day the average rate for the period") + ".")
+        b = next((b for b in vis.get("reliability") or [] if b["band"] == "Very likely" and b.get("station_days")), None)
+        if b:
+            text += (f' When Vis gave a chance of 80 to 95%, low visibility followed {b["observed"]:.0%} of the time, in '
+                     f'{_plural(b["n"], "forecast")} at {_plural(b["stations"], "station")} on '
+                     f'{_plural(b["station_days"], "station-day")}.')
+        text += (' Vis shows visibility at most Yellow. The <a href="visibility-evaluation.html">evaluation page</a> gives the '
+                 'counts by station, the misses and the two repairs that were tested. The <a href="https://github.com/'
+                 'metacog-osint/vis/blob/main/research/visibility-fog.md" rel="noopener">fog and haze study</a> has the working.')
+        items.append(text)
+    cig = allrows.get(("ceiling", "amber")) or {}
+    if cig.get("readable") and cig.get("brier_skill_vs_sample_climatology") is not None:
+        iv = cig.get("interval") or {}
+        text = (f'<b>Ceiling at or below {cig["threshold"]:,.0f} m.</b> These forecasts scored '
+                + _versus(cig["brier_skill_vs_sample_climatology"], iv.get("skill_vs_sample_climatology"),
+                          "giving every station the same average rate") + ".")
+        own = cig.get("brier_skill_vs_station_base_rates")
+        if own is not None:
+            text += (' They scored ' + _versus(own, iv.get("skill_vs_station_base_rates"),
+                                               "giving each station its own average rate") + ".")
+            leads = [c["lead_days"] for c in doc["scores"] if c["hazard"] == "ceiling" and c["level"] == "amber"
+                     and c["lead_days"] != "all" and (c.get("brier_skill_vs_station_base_rates") or 0) > 0]
+            if own <= 0 and leads:
+                text += (f' By lead day, only {"day" if len(leads) == 1 else "days"} {_and([str(n) for n in leads])} beat '
+                         'that second reference (day 0 is the day of the forecast).')
+        w = cig.get("without_top_station") or {}
+        if w.get("brier_skill_vs_sample_climatology") is not None:
+            text += (f' {escape(station_name(w["station_left_out"]))} had {w["its_events"]:,} of the {cig["events"]:,} '
+                     f'events. Without it the first skill figure is {_sgn(w["brier_skill_vs_sample_climatology"])}')
+            b = next((b for b in w.get("reliability") or [] if b["band"] == "Very likely"), None)
+            text += (f', and a chance of 80 to 95% came true {b["observed"]:.0%} of the time ({_plural(b["n"], "forecast")} '
+                     f'on {_plural(b["station_days"], "station-day")}).') if b else "."
+        items.append(text)
+    none = [h for h in verify.SCORED if allrows.get((h, "amber"), {}).get("n") and not allrows[(h, "amber")]["events"]]
+    if none:
+        plain = {**CHECKED_NAMES, "ceiling": "the low ceiling", "tstorm": "thunderstorms"}
+        names = _and([plain.get(h, h) for h in none])
+        counts = _and([f'{allrows[(h, "amber")]["n"]:,} for {plain.get(h, h)}' for h in none])
+        items.append(f'<b>{escape(names[0].upper() + names[1:])}.</b> No station that reports has reached '
+                     f'{"these thresholds" if len(none) > 1 else "this threshold"} yet, so no event has tested these '
+                     f'forecasts ({escape(counts)}).')
+    if not items:
+        return ""
+    return ('<ul class="thresh-list skill-result">' + "".join(f"<li>{t}</li>" for t in items) + "</ul>"
+            '<p class="small">Skill compares the Brier score, the average squared error of the probabilities, with that of a '
+            'simple reference. A skill of 1 is perfect, 0 matches the reference, and below 0 is worse than it. A station-day is one '
+            'station on one UTC day.</p>')
+
+
+def _score_table(cells: list[dict], label: str) -> str:
+    from html import escape
+    # Wider than a phone: the box scrolls sideways, so it takes keyboard focus and a name (WCAG 2.1.1).
+    out = [f'<div class="table-wrap" tabindex="0" role="region" aria-label="{label}, scrolls sideways">'
+           '<table class="skill"><thead><tr><th>Hazard</th><th>Threshold</th><th>Lead (days)</th><th>Forecasts</th>'
+           '<th>Station-days</th><th>Observed</th><th>Points (with events)</th><th>Brier</th><th>Skill</th>'
+           '<th>95% interval</th><th>Skill vs each station</th><th>95% interval</th><th>Read</th></tr></thead><tbody>']
+    for c in cells:
+        lead = "all" if c["lead_days"] == "all" else str(c["lead_days"])
+        iv = c.get("interval") or {}
+        cls = ' class="skill-all"' if lead == "all" else ""
+        names = TEST_NAMES if c["level"] == "test" else HAZ_NAMES
+        out.append(f'<tr{cls}><td>{escape(names.get(c["hazard"], c["hazard"]))} '
+                   f'({escape(c["level"])})</td><td>{escape(_thr(c))}</td><td>{lead}</td><td>{c["n"]:,}</td>'
+                   f'<td>{_num(c.get("station_days"), "{:,}")}</td>'
+                   f'<td>{c["events"]:,}</td><td>{c.get("points", 0)} ({c.get("points_with_events", 0)})</td>'
+                   f'<td>{_num(c.get("brier"))}</td><td>{_num(c.get("brier_skill_vs_sample_climatology"), "{:+.2f}")}</td>'
+                   f'<td>{_range(iv.get("skill_vs_sample_climatology")) or "–"}</td>'
+                   f'<td>{_num(c.get("brier_skill_vs_station_base_rates"), "{:+.2f}")}</td>'
+                   f'<td>{_range(iv.get("skill_vs_station_base_rates")) or "–"}</td>'
+                   f'<td>{"yes" if c.get("readable") else "too few to read"}</td></tr>')
+    out.append('</tbody></table></div>')
+    return "".join(out)
+
+
+def _band_table(c: dict) -> str:
+    """The figures behind one chart: every band, with its counts, and the same band without the top station."""
+    from html import escape
+    w = c.get("without_top_station") or {}
+    rest = {b["band"]: b for b in w.get("reliability") or []}
+    name = f'{escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} ({escape(c["level"])})'
+    out = [f'<div class="table-wrap" tabindex="0" role="region" aria-label="Reliability figures, {name}, scrolls sideways">'
+           f'<table class="skill"><caption>{name}, {escape(_thr(c))}, all lead days</caption><thead><tr>'
+           '<th scope="col">Band</th><th scope="col">Forecast</th><th scope="col">Observed</th><th scope="col">Forecasts</th>'
+           '<th scope="col">Stations</th><th scope="col">Station-days</th>']
+    if w:
+        out.append(f'<th scope="col">Observed without {escape(station_name(w["station_left_out"]))}</th>'
+                   '<th scope="col">Forecasts</th><th scope="col">Station-days</th>')
+    out.append('</tr></thead><tbody>')
+    for b in c.get("reliability") or []:
+        out.append(f'<tr><td>{escape(b["band"])}</td><td>{b["mean_p"]:.0%}</td><td>{b["observed"]:.0%}</td>'
+                   f'<td>{b["n"]:,}</td><td>{_num(b.get("stations"), "{:,}")}</td><td>{_num(b.get("station_days"), "{:,}")}</td>')
+        if w:
+            q = rest.get(b["band"])
+            out.append(f'<td>{q["observed"]:.0%}</td><td>{q["n"]:,}</td><td>{q["station_days"]:,}</td>' if q
+                       else '<td>–</td><td>0</td><td>0</td>')
+        out.append('</tr>')
+    out.append('</tbody></table></div>')
+    return "".join(out)
+
+
+def tests_html(cells: list[dict]) -> str:
+    """The test thresholds: what they are, and their scores once a forecast at one has been resolved."""
+    if not cells:
+        return ""
+    first = [c for c in cells if c["lead_days"] == "all"]
+    names = _and([CHECKED_NAMES.get(c["hazard"], c["hazard"]) for c in first])
+    levels = _and([event_text({"id": c["hazard"], "test": c["threshold"]}, "test") for c in first])
+    out = (f'<h3 class="rel-head">Test thresholds for {names}</h3><p class="small">Stations seldom reach the thresholds that '
+           f'set the colours for {names}, so few events test those forecasts. Vis also forecasts a lower threshold for each '
+           f'one and checks it in the same way: {levels}. These are tests. They set no colour in the table and are not in '
+           'the feed.</p>')
+    if not any(c["n"] for c in first):
+        return out + ('<p class="small">No test forecast has been checked yet, because a forecast is checked after its day '
+                      'has ended.</p>')
+    return out + _score_table([c for c in cells if c["n"]], "Scores at the test thresholds")
+
+
 def verification_html(doc: dict | None) -> str:
-    """The "Measured skill" card, rendered at build time from tools/verify.py's scores (escaped, no script)."""
+    """The "Measured skill" card, rendered at build time from tools/verify.py's scores (escaped, no script): the result
+    in sentences, the charts, then the tables, with the rows that saw no event and the method folded."""
     from html import escape
     head = ('<section class="method-grid" aria-label="Measured skill"><div class="card" id="skill">'
             '<h2>Measured skill</h2>')
@@ -1056,16 +1323,38 @@ def verification_html(doc: dict | None) -> str:
     if doc.get("carried_over"):
         head += (f'<p class="small"><b>This build could not score.</b> The scores below are the ones published at '
                  f'{escape(str(doc.get("generated_at", "an earlier time"))[:16].replace("T", " "))} UTC.</p>')
-    out = [head, f'<p class="small">Each forecast since 19 Nov 2026 (nothing earlier was stored) is checked against the '
-           f'station’s METAR reports once its UTC day has ended: {escape(str(doc.get("first_day")))} to '
-           f'{escape(str(doc.get("last_day")))}, {doc.get("resolved", 0):,} forecasts resolved and '
+    out = [head]
+    if doc.get("first_day"):
+        out.append(f'<p class="small">Vis checked its forecasts for {escape(_day(doc["first_day"]))} to '
+                   f'{escape(_day(doc["last_day"]))} against the stations’ METAR reports. It could resolve '
+                   f'{doc.get("resolved", 0):,} forecasts.</p>')
+    out.append(skill_result_html(doc))
+    rel = [c for c in doc["scores"] if c["lead_days"] == "all" and c.get("readable")]
+    out.append(reliability_html(rel))
+    if rel:
+        out.append('<details class="terms"><summary>Figures behind the charts</summary>'
+                   + "".join(_band_table(c) for c in rel) + '</details>')
+    seen = [c for c in doc["scores"] if c.get("events")]
+    empty = [c for c in doc["scores"] if not c.get("events")]
+    if seen:
+        out.append('<h3 class="rel-head">Scores by hazard and lead day</h3>' + _score_table(seen, "Measured skill scores"))
+    if empty:
+        out.append(f'<details class="terms"><summary>{_plural(len(empty), "row")} with no observed event</summary>'
+                   + _score_table(empty, "Measured skill scores with no observed event") + '</details>')
+    out.append(tests_html(doc.get("tests") or []))
+    out.append(f'<details class="terms"><summary>How the forecasts are scored</summary><p class="small">Each forecast since 19 Nov 2026 (nothing earlier was stored) is checked against the '
+           f'station’s METAR reports once its UTC day has ended: '
+           f'{doc.get("resolved", 0):,} forecasts resolved and '
            f'{doc.get("unresolved", 0):,} unresolved (no reports from the station, too few reports, or a window '
            f'too short for the two-step rule). One forecast per model run is counted. Lower Brier is better; skill '
            f'is against the sample’s own observed frequency, so 0 means no better than always forecasting that '
            f'rate. “Skill vs each station” asks more: it uses each station’s own observed frequency, so a forecast that only knows '
            f'which stations often see the event (Vilnius is usually overcast, Havana is not) scores about 0 there, and only a forecast that '
            f'also tells the days apart beats it. Those frequencies come from the same short sample that is scored, so '
-           f'over a few weeks this is a hard reference and the figure reads lower than the pooled one. A row is marked too few to read unless it has {escape(str(r.get("readable_when", "")))}. '
+           f'over a few weeks this is a hard reference and the figure reads lower than the pooled one. '
+           'The 95% interval comes from 1,000 redraws of whole UTC days with replacement, because the forecasts of one day '
+           'succeed or fail together. Spells of similar weather last several days, so the true interval is wider. '
+           f'A row is marked too few to read unless it has {escape(str(r.get("readable_when", "")))}. '
            f'Rain, snow, low cloud cover and icing are not scored: METARs do not measure them the way the forecast '
            f'states them. The low ceiling trial is scored against the METAR ceiling (lowest broken, overcast or '
             f'obscured layer); it reads RH at the four lowest model levels, so a cloud base between 200 and 305 m '
@@ -1075,35 +1364,142 @@ def verification_html(doc: dict | None) -> str:
                       for s in doc.get("set_aside", []) if s.get("hazard") == "ceiling" and s.get("n"))
             + 'The thunderstorm trial counts as observed when any report in the window has TS, VCTS or RETS; '
             'cumulonimbus cloud alone does not count, and a missing report is never a no. '
-            'Thresholds are indicative; not for flight planning.</p>',
-            # Wider than a phone: the box scrolls sideways, so it takes keyboard focus and a name (WCAG 2.1.1).
-            '<div class="table-wrap" tabindex="0" role="region" aria-label="Measured skill scores, scrolls sideways">'
-            '<table class="skill"><thead><tr><th>Hazard</th><th>Threshold</th>'
-           '<th>Lead (days)</th><th>Forecasts</th><th>Observed</th><th>Points (with events)</th><th>Brier</th>'
-           '<th>Skill</th><th>Skill vs each station</th><th>Read</th></tr></thead><tbody>']
-    for c in doc["scores"]:
-        thr = _thr(c)
-        lead = "all" if c["lead_days"] == "all" else str(c["lead_days"])
-        read = "yes" if c.get("readable") else "too few to read"
-        cls = ' class="skill-all"' if lead == "all" else ""
-        out.append(f'<tr{cls}><td>{escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} '
-                   f'({escape(c["level"])})</td><td>{escape(thr)}</td><td>{lead}</td><td>{c["n"]}</td>'
-                   f'<td>{c["events"]}</td><td>{c.get("points", 0)} ({c.get("points_with_events", 0)})</td>'
-                   f'<td>{_num(c.get("brier"))}</td><td>{_num(c.get("brier_skill_vs_sample_climatology"), "{:+.2f}")}</td>'
-                   f'<td>{_num(c.get("brier_skill_vs_station_base_rates"), "{:+.2f}")}</td>'
-                   f'<td>{read}</td></tr>')
-    out.append('</tbody></table></div>')
-    rel = [c for c in doc["scores"] if c["lead_days"] == "all" and c.get("readable")]
-    out.append(reliability_html(rel))
-    for c in rel:
-        out.append(f'<p class="small"><b>Reliability, {escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} '
-                   f'({escape(c["level"])}), all leads:</b> ' + "; ".join(
-                       f'{escape(b["band"])}: forecast {b["mean_p"]:.0%}, observed {b["observed"]:.0%} (n {b["n"]})'
-                       for b in c.get("reliability", [])) + '.</p>')
-    out.append('<p class="small">Data: <a href="data/verification.json">scores (JSON)</a>; every observation and '
-               'scored forecast is kept in <a href="https://github.com/metacog-osint/vis/tree/main/history" '
-               'rel="noopener">history/</a>.</p></div></section>')
+            'Thresholds are indicative; not for flight planning.</p></details>')
+    out.append('<p class="small">Data: <a href="data/verification.json">scores (JSON)</a>. The probability and the outcome of every scored forecast are public in '
+               '<a href="https://github.com/metacog-osint/vis/tree/main/history/verify" rel="noopener">history/verify</a>, '
+               'so anyone can recompute these scores with <span class="mono">python tools/verify.py score</span>. The raw '
+               'station reports in <a href="https://github.com/metacog-osint/vis/tree/main/history/metar" '
+               'rel="noopener">history/metar</a> stop at 7 December 2026.</p></div></section>')
     return "".join(out)
+
+
+# The event behind each hazard, for a sentence: "a 53% chance of 25 mm of rain or more in 24 hours".
+EVENT_TEXT = {
+    "wind": "gusts of {v} km/h or more",
+    "lowcloud": "cloud covering {v}% or more of the sky in the lowest 3 km",
+    "ceiling": "a cloud ceiling at or below {v} m",
+    "vis": "visibility at or below {v} m",
+    "rain": "{v} mm of rain or more in 24 hours",
+    "snow": "{v} cm of snow or more in 24 hours",
+    "icing": "precipitation of {w} mm/h or more at or below freezing",
+    "tstorm": "thunderstorm conditions (CAPE of {v} J/kg or more with rain)",
+    "heat": "a temperature of {v} °C or more",
+    "cold": "a temperature of {v} °C or lower",
+}
+COLOUR_ORDER = {"green": 0, "yellow": 1, "amber": 2, "red": 3}
+
+
+def behind_colour(v: dict) -> tuple[str, float]:
+    """The threshold that explains a hazard's colour, and its probability: the same rule as shown() in the page script."""
+    if v["colour"] == "red":
+        return "red", v["p_red"]
+    if v["p_amber"] >= (0.45 if v["colour"] == "amber" else 0.2):
+        return "amber", v["p_amber"]
+    return "red", v["p_red"]
+
+
+def event_text(hazard: dict, level: str) -> str:
+    text = EVENT_TEXT.get(hazard["id"])
+    if not text:
+        return f"reaching the {level} threshold"
+    return text.format(v=f"{hazard[level]:,.0f}".replace("-", "−"), w=f'{(hazard.get("with") or {}).get(level, 0):g}')
+
+
+def _weekday(iso: str) -> str:
+    """"Thursday 7 January" for "2027-01-07"."""
+    d = datetime.strptime(iso, "%Y-%m-%d")
+    return f"{d:%A} {d.day} {d:%B}"
+
+
+def generated_text(iso) -> str:
+    """"1 January 2027, 18:13 UTC": the page script rewrites it in the reader's own time zone."""
+    try:
+        d = datetime.strptime(str(iso), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return str(iso)
+    return f"{d.day} {d:%B %Y, %H:%M} UTC"
+
+
+def highest_hazard(forecast_doc: dict) -> tuple[dict, dict, dict, int] | None:
+    """(zone, day, hazard values with their id, number of points that share it) for the highest colour, then the highest
+    chance in whole percent, then the earliest day. None when no point is above Green."""
+    best, sharing = None, set()
+    for i, z in enumerate(forecast_doc.get("zones") or []):
+        for d in z.get("days") or []:
+            for hid, v in (d.get("hazards") or {}).items():
+                rank = COLOUR_ORDER.get(v.get("colour"), 0)
+                if not rank:
+                    continue
+                key = (rank, round(100 * behind_colour(v)[1]))
+                if best is None or key > best[0]:
+                    best, sharing = (key, (d["day"], i), z, d, {**v, "id": hid}), {z["id"]}
+                elif key == best[0]:
+                    sharing.add(z["id"])
+                    if (d["day"], i) < best[1]:
+                        best = (key, (d["day"], i), z, d, {**v, "id": hid})
+    return (best[2], best[3], best[4], len(sharing)) if best else None
+
+
+def reading_html(forecast_doc: dict, verification: dict | None) -> str:
+    """"Today's reading": the highest hazard of the forecast, how many zones are above Green, and how many forecasts have
+    been checked. Every figure comes from the forecast and the scores of this build."""
+    from html import escape
+    from tic_doctrine import likelihood
+    zones = forecast_doc.get("zones") or []
+    days = (zones[0].get("days") or []) if zones else []
+    if not days:
+        return ""
+    hazards = {h["id"]: h for h in forecast_doc.get("hazards") or []}
+    span = f'the {len(days)} days from {_weekday(days[0]["day"])}'
+    pill = lambda c: f'<span class="pill col-{c}">{c.title()}</span>'  # noqa: E731
+    worst: dict[str, int] = {}       # each conflict zone's highest colour, over its forecast points
+    unread = set()                   # zones with a point that no model sent values for on any day
+    for z in zones:
+        zid = z.get("zone_id") or z["id"]
+        worst[zid] = max([worst.get(zid, 0)] + [COLOUR_ORDER.get(d.get("colour"), 0) for d in z["days"]])
+        if not any(d.get("hazards") for d in z["days"]):
+            unread.add(zid)
+    out = []
+    top = highest_hazard(forecast_doc)
+    if top:
+        z, d, v, sharing = top
+        level, p = behind_colour(v)
+        h = hazards.get(v["id"]) or {"id": v["id"], "name": v["id"]}
+        name = h["name"][0].lower() + h["name"][1:]
+        term = likelihood.term_for(max(0.01, min(0.99, p)))["term"].lower()
+        where = (f'<a href="#zone-{escape(z["id"], quote=True)}">{escape(z.get("station") or z["name"])}</a> '
+                 f'({escape(z["name"])})')
+        out.append(f'The highest hazard in {span} is {escape(name)} at {where} on {_weekday(d["day"])}, which is '
+                   f'{pill(v["colour"])}. The chance of {escape(event_text(h, level) if level in h else "the event")} that '
+                   f'day is {round(100 * p)}% ({escape(term)}).')
+        if sharing > 1:
+            others = sharing - 1
+            out[0] += f' {_plural(others, "other forecast point")} {"has" if others == 1 else "have"} the same colour and chance.'
+        above = [c for c in worst.values() if c]
+        counts = [(colour, above.count(rank)) for colour, rank in (("red", 3), ("amber", 2)) if rank in above]
+        parts = [f'{"one reaches" if n == 1 else f"{n} reach"} {pill(colour)}' for colour, n in counts]
+        out.append(f'{len(above)} of the {len(worst)} conflict zones {"is" if len(above) == 1 else "are"} above Green on at '
+                   f'least one day' + (f', and {_and(parts)}' if parts else ", and none goes above Yellow") + ".")
+    else:
+        out.append(f'No forecast point goes above {pill("green")} in {span}.')
+    if unread:
+        out.append(f'The models sent no values for part of {_plural(len(unread), "zone")}, so the count may be too low.')
+    if verification and verification.get("resolved") and verification.get("first_day"):
+        scored = [hid for hid in verify.SCORED if any(
+            c["hazard"] == hid and c["lead_days"] == "all" and c.get("readable") for c in verification.get("scores") or [])]
+        text = (f'Vis has checked {verification["resolved"]:,} forecasts against airfield weather reports since '
+                f'{_day(verification["first_day"])}. ')
+        if scored:
+            plain = {**CHECKED_NAMES, "ceiling": "low ceiling", "tstorm": "thunderstorms"}
+            text += f'Enough events have followed to score the {_and([plain[x] for x in scored])} forecasts. '
+        else:
+            text += "Too few events have followed to score any hazard yet. "
+        if top and top[2]["id"] not in verify.SCORED:
+            text += f'{escape(name[0].upper() + name[1:])} forecasts are not checked. '
+        out.append(text + '<a href="#skill">Measured skill</a> gives the results.')
+    return ('    <section class="reading" id="todays-reading" aria-labelledby="reading-title">\n'
+            '      <h2 id="reading-title">Today’s reading</h2>\n'
+            + "".join(f"      <p>{t}</p>\n" for t in out) + "    </section>")
 
 
 def c3s_year(locations_doc: dict | None, forecast_doc: dict) -> str:
@@ -1179,7 +1575,9 @@ def build(forecast_doc: dict, out_dir: Path | None = None, verification: dict | 
             "<!--VIS-C3S-YEAR-->", c3s_year(locations_doc, forecast_doc)).replace(
             "<!--VIS-CHECKED-->", checked_text()).replace(
             "<!--VIS-CEILING-LIMITS-->", ceiling_limits_html(forecast_doc)).replace(
-            "<!--VIS-GIBS-->", wxmap.gibs_sources_span(wxmap_doc)),
+            "<!--VIS-GIBS-->", wxmap.gibs_sources_span(wxmap_doc)).replace(
+            "<!--VIS-GENERATED-->", generated_text(forecast_doc.get("generated_at"))).replace(
+            "<!--VIS-READING-->", reading_html(forecast_doc, verification)),
         "style.css": STYLE_CSS,
         "vis.js": VIS_JS,
         "_headers": HEADERS,

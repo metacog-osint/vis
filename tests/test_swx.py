@@ -221,6 +221,16 @@ class Rules(unittest.TestCase):
         self.assertGreater(polar["night_share"], 0.5)
         self.assertEqual(swx.POLAR_MIN_LAT, 64.0)
 
+    def test_a_kp_window_is_matched_to_the_dark_hours_of_its_own_time(self):
+        # The file lists only the windows of today that have not ended. Dark here from 00:00 to 06:00 UTC only.
+        sun = {"dark_min_by_window": [180, 180, 0, 0, 0, 0, 0, 0], "dark_min": 360}
+        qd = next(q / 2 for q in range(100, 180) if (swx.aurora_level(q / 2) or {}).get("g") == 0)
+        day = {"day": "2026-12-29", "g_max": 1, "kp_max": 4.67, "kp": [{"start": "2026-12-29T21:00Z", "kp": 1.67}]}
+        self.assertNotIn("dark_windows", swx.aurora_line(day, qd, sun))        # 21:00 to 24:00 is daylight
+        day["kp"] = [{"start": "2026-12-29T03:00Z", "kp": 4.0}, {"start": "2026-12-29T06:00Z", "kp": 9.0}]
+        ln = swx.aurora_line(day, qd, sun)
+        self.assertEqual((ln["dark_windows"], ln["kp_max_dark"]), (1, 4.0))
+
     def test_scintillation_is_climatology_with_a_window_and_no_probability(self):
         ven = line(point(self.doc, "SVMI"), "scint")
         self.assertEqual((ven["state"], ven["p"], ven["sector"], ven["season"], ven["crest"]),

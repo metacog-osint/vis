@@ -180,11 +180,23 @@ scores have been reviewed.
   - **Yellow** (*Be aware*): moderate threshold is *Unlikely* or higher ($p_{\text{amber}} \ge 0.20$), or severe threshold is *Very unlikely* or higher ($p_{\text{red}} \ge 0.05$).
   - **Green** (*No significant impact*): below Yellow on every hazard.
 - **Feed items** (`site/data/feed.geojson`, tic-feed/2): one forecast per point covers the 72-hour window from the first scored hour (`event_start` to `event_end`), and `valid_until` is the end of that window; each build replaces the items before then. The window is the first three UTC day rows plus, when the first day opened after 00 UTC, the hours of the fourth day up to 72 hours from the first scored hour (`window_end` on each point in `forecast.json`, scored like a day; since 1.2, before which the window was three UTC day rows, 52 to 64 hours at the scheduled builds). The probability is for the driving hazard on the driving day or day part, and `resolution.known_at` is the end of that day, or for the cut part the last step its rule reads. The resolution rule states the test `tools/verify.py` applies (the report nearest each 3-hourly step, two consecutive steps), or says that Vis does not score that hazard from METARs.
-- **Confidence**: Scored separately by the house confidence rubric (`tic_doctrine.confidence`). With two independent numerical weather prediction centres (NOAA GEFS and ECMWF IFS) agreeing, confidence is **Moderate**; per house doctrine, confidence cannot reach **High** until the ensemble's calibration is scored in **Verdict**.
+- **Confidence**: Scored separately by the house confidence rubric (`tic_doctrine.confidence`). With two independent numerical weather prediction centres (NOAA GEFS and ECMWF IFS) agreeing, confidence is **Moderate**. When their shares for the driving hazard are more than 35 percentage points apart, they contradict each other: the item says so, counts them as one line of evidence, and confidence is **Low** (since `vis-ensemble-1.4`, 31 Dec 2026; until then every item was marked as not contradicted). Each item's two alternatives quote its own figures, and the assumption status is the worst in `doctrine/assumptions.json`, or "strained" for visibility, whose scores count against it. Per house doctrine, confidence cannot reach **High** until the ensemble's calibration is scored in **Verdict**.
 
 ## Night illumination (`tools/astro.py`)
 
 Sun and moon positions are computed deterministically from Meeus (*Astronomical Algorithms*): sunset/sunrise, civil ($-6^\circ$), nautical ($-12^\circ$) and astronomical ($-18^\circ$) twilight, moonrise, moonset, lunar illuminated fraction at local midnight, and **low-light dark minutes** (sun below $-12^\circ$ with the moon either below the horizon or under 25% illuminated).
+
+"Tonight" is the night under way at the point, or the next one once that night's nautical dawn has passed (civil dawn or
+sunrise on nights when the sun stays above $-12^\circ$, and the next local solar noon when there is no sunrise). The page
+picks it by the reader's clock. The feed and the location files stand until the next build, so they pass over a night with
+under three hours left. The day rows are UTC days, so `forecast.json` also keeps each
+point's `night_before`: in the Americas the night of the evening before can still be under way when the first UTC day
+begins, and in East Asia the first row's night has ended before that UTC day does. "Today" on a point's detail is the
+point's own date, for its temperatures and its sun alike.
+
+The point detail's daily temperatures come from Open-Meteo's best-match forecast models, and its normals and records from
+ERA5. On the same past days the two differed by up to 4.4 C on average at the points tested (14 to 23 December 2026), so
+the page names no broken record and says that part of an anomaly can be that difference.
 
 ## Verification (method `vis-verify/2`; `vis-verify/1`, 24 Nov 2026, had no thunderstorms)
 
@@ -196,7 +208,7 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   domain) in `history/metar/YYYY/MM/DD.jsonl`, append-only. Each build asks for the last 200 hours, one call per
   station. 11 of the 31 stations returned no reports on 24 Nov 2026 (UKBB, UKOO, OLBA, OIKB, OYHD, HSSS, HSPN, HHAS,
   HDAM, FZNA, ZKPY); their forecasts are counted as unresolved, never filled.
-- **Scored hazards:** wind (the larger of mean wind and gust), visibility (the report's metric group when it has one,
+- **Scored hazards:** wind (the larger of mean wind and gust, read from the raw text since 31 Dec 2026), visibility (the report's metric group when it has one,
   else AWC's statute miles), heat and cold (2 m temperature), and from 27 Nov 2026 the low ceiling trial: the
   report's lowest broken (BKN), overcast (OVC) or obscured (VV) base, read from the raw text before any TEMPO, BECMG,
   NOSIG or RMK group. FEW or SCT only, CAVOK, NSC, SKC, CLR and NCD count as no ceiling (CAVOK and NSC only say
@@ -207,6 +219,15 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   as unresolved with its reason. A forecast built under 1.2 (`carry_across_00z`) is resolved by its own rule: the
   next day's 00 UTC report can finish a run begun at 21 UTC, and its lines in both stores carry `"carry": true`;
   earlier forecasts are resolved inside the UTC day, as they were scored.
+- **Winds decoded wrongly:** the source's decoded wind disagreed with the raw text in 15 of the 13,952 reports stored
+  from 16 Nov to 7 Dec 2026: 12 at Addis Ababa on 19 Nov, where a malformed time group made 5 knots read as 80, and 3 at
+  Maracaibo on 21 Nov, whose text is garbled too. Six more reports have a garbled speed, such as `170047KT`. A wind
+  group that cannot be read counts as missing. The stored lines stay as they were written, so `observed.jsonl` still shows a largest wind of
+  148.2 km/h at Addis Ababa on 19 Nov. One stored outcome rests
+  on such a value: a "no" for strong wind at Maracaibo on 1 Dec, in the window from 09:00 UTC, would now be unresolved.
+- **Stations that report for part of the day:** Mandalay (VYMD) reports from about 00:30 to 11:30 UTC. A quiet day
+  there never reaches 75% of the steps, so it stays unresolved, while a day with morning fog resolves as a yes. Every
+  resolved visibility outcome at Mandalay is therefore an event, and the pooled scores include that bias.
 - **Thunderstorms (since `vis-verify/2`):** resolved on what the reports say, not on a measured value. The amber
   level is **observed** when any METAR or SPECI timed from the window's first 3-hourly step to the end of the UTC day
   has, after the station and time groups and before the remarks and any trend group (TEMPO, BECMG, NOSIG, PROBnn, FM):
@@ -218,6 +239,15 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   **Not observed** needs a report within 60 minutes of at least 75% of the window's 3-hourly steps; otherwise the
   forecast is unresolved with its reason. A missing report is never a no: a station that reports only by day leaves
   every day unresolved. The hazard needs one step, so a run across 00 UTC changes nothing for it. Like the low ceiling trial, it is observed in every window resolved from then on, also for forecast files built before it existed.
+- **A member without both values** of a joint hazard (icing, thunderstorms) is left out of the count for that window. Until
+  31 Dec 2026 it counted as a forecast of zero. The published files do not show how often that happened.
+- **Test thresholds (since 1 Jan 2027):** by the end of 2026 no station had reached the wind, heat or cold thresholds
+  under the scoring rule, so the 13,700 or so resolved forecasts of each could not show whether they work. Each build now also counts the
+  members that reach a lower level: gusts of 35 km/h, 34 °C, and −2 °C or lower (`tests` in `forecast.json`). Each level
+  is the most severe of those tried that at least three stations reached in the raw reports of 19 Nov to 6 Dec 2026:
+  gusts of 35 km/h on 8 station-days at 4 stations, 34 °C on 24 at 3 and −2 °C on 14 at 3. Niamey had 16 of the 24 and Vilnius 8 of the 14, so a few places hold most of these events.
+  `research/test-thresholds/levels.py` recomputes the counts. The tests are resolved by the same rule as their hazards and scored under `tests` in `verification.json`.
+  They set no colour, they are not in the feed and they change no other score.
 - **Not scored:** heavy rain and snow (24 h totals most of these stations do not report), low cloud cover (a model
   cloud fraction, not a ceiling) and icing (needs a precipitation rate).
 - **Stores:** `history/verify/observed.jsonl` (what the station showed, once per point, UTC day, window start and run rule) and
@@ -232,6 +262,14 @@ against the station's METARs once its UTC day has ended plus 6 hours (`tools/ver
   observed events at 3 or more points. Each readable row (all lead days together) also has a reliability chart on
   the page: one dot per likelihood band, the mean probability Vis gave across and the observed frequency up,
   against the diagonal where the two match; a dot's area follows the number of forecasts in the band.
+- **How far a score can be trusted (30 Dec 2026):** forecasts from several runs for one station and day share one
+  outcome, so every row also counts its station-days, and every band its stations and station-days. Each readable row
+  carries the 95% interval of both skill figures from 1,000 redraws of whole UTC days with replacement (`interval`),
+  and the same scores without the station that had the most observed events (`without_top_station`). Days are redrawn one
+  at a time, so spells of similar weather make the true interval wider than the one given. From 19 Nov to 29 Dec
+  2026 the skill for visibility at or below 1,000 m was -0.11, with an interval from -0.75 to +0.18. The low ceiling
+  scored +0.61 (+0.55 to +0.67), and +0.31 without Vilnius, which had 472 of the 881 events. The page
+  `site/visibility-evaluation.html` evaluates the 1,000 m forecast on that fixed sample (`tools/eval_visibility.py`).
 - **First read (24 Nov 2026, 19 to 23 Nov):** 5,929 forecasts resolved. No wind, heat or cold event was observed. Poor
   visibility (3 km) was observed 39 times, all at Srinagar (VISR), on days the forecast gave almost no chance, while
   none of the 20 forecasts at "Likely" or above verified. That is one station and one week, too small to read, but

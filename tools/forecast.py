@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -93,9 +93,10 @@ HAZARDS = [
     # smog that GEFS's visibility does not resolve (research/visibility-fog.md). Probabilities are still scored.
     {"id": "vis", "name": "Poor visibility (trial)", "var": "visibility", "agg": "min", "dir": "below", "min_steps": 2,
      "amber": 3000.0, "red": 1000.0, "unit": "m", "max_colour": "yellow", "trial": True,
-     "why": "Surface visibility < 3 km (amber) or < 1 km (red) on two consecutive 3-hourly steps (fog, mist, dust, "
-            "smoke); GEFS members. On trial, shown at most Yellow: checked against METARs it currently scores below "
-            "always forecasting the base rate (see Measured skill), and it misses much radiation fog and smog"},
+     "why": "Surface visibility at or below 3,000 m (amber) or 1,000 m (red) on two consecutive 3-hourly steps (fog, "
+            "mist, dust, smoke); GEFS members. On trial, shown at most Yellow: checked against METARs from 19 Nov to "
+            "5 Dec 2026 it scored below always forecasting the base rate at both limits and missed much radiation fog "
+            "and smog. Measured skill has the scores to date"},
     {"id": "rain", "name": "Heavy rain", "var": "precipitation", "agg": "sum", "dir": "above", "min_hours": 1,
      "amber": 25.0, "red": 60.0, "unit": "mm/24h",
      "why": "24-hour rainfall total; flash flooding, unpaved road softening and river-crossing degradation"},
@@ -127,6 +128,16 @@ HAZARDS = [
     {"id": "cold", "name": "Extreme cold", "var": "temperature_2m", "agg": "min", "dir": "below", "min_steps": 2,
      "amber": -15.0, "red": -25.0, "unit": "C",
      "why": "2 m air temperature <= -15 / -25 C on two consecutive 3-hourly steps; cold-injury, battery and hydraulic limits"},
+]
+
+# Lower thresholds for three hazards that no station had reached in the first six weeks of scoring. They test whether the
+# forecasts tell apart the days that do and do not reach a level, and nothing else: they set no colour and are not in the
+# feed. Each is the most severe level that at least three stations reached under the scoring rule in the raw reports of
+# 19 Nov to 6 Dec 2026 (research/test-thresholds/levels.py). tools/verify.py scores them apart from the hazards.
+TESTS = [
+    {"hazard": "wind", "level": 35.0, "unit": "km/h"},
+    {"hazard": "heat", "level": 34.0, "unit": "C"},
+    {"hazard": "cold", "level": -2.0, "unit": "C"},
 ]
 
 COLOUR_RANK = {"green": 0, "yellow": 1, "amber": 2, "red": 3}
@@ -348,6 +359,14 @@ def member_hits_day(h, m_slice, m2_slice=None, native=None, own=None):
     return _steps_run(fa, native, own) >= min_s, _steps_run(fr, native, own) >= min_s, stat
 
 
+def has_pairs(m_slice, m2_slice, own=None):
+    """Whether one member has both values of a joint hazard at any hour of the window. Without a pair the member says
+    nothing about the hazard, which is not a forecast of zero, so it is left out of the count."""
+    own = len(m_slice) if own is None else own
+    return m2_slice is not None and any(a is not None and b is not None
+                                        for a, b in zip(m_slice[:own], m2_slice[:own]))
+
+
 def _native(times):
     return [int(t[11:13]) % NATIVE_STEP_HOURS == 0 for t in times]
 
@@ -396,6 +415,44 @@ def score_window_end(zone_models, now, model_ids=None, hours=WINDOW_HOURS):
     return d
 
 
+def _count_hits(h, zone_models, native_all, i0, i1, model_ids):
+    """({model id: its members and how many reach each threshold}, the members' summary values) for one hazard over one
+    window. A model that sent no value for the window is not in the first."""
+    i2 = min(len(native_all), i1 + carry_hours(h))   # the window, then the steps carried in to finish a run
+    per_model, stat_vals = {}, []
+    for m_idx, zm in enumerate(zone_models):
+        pm = {"members": 0, "amber_hits": 0, "red_hits": 0}
+        members = member_series(zm["hourly"], h["var"])
+        with_members = member_series(zm["hourly"], h["with"]["var"]) if h["agg"] == "joint" else None
+        for k, m in enumerate(members):
+            m2 = with_members[k][i0:i2] if (with_members and k < len(with_members)) else None
+            ah, rh, sval = member_hits_day(h, m[i0:i2], m2, native_all[i0:i2], own=i1 - i0)
+            if h["agg"] == "joint" and not has_pairs(m[i0:i2], m2, own=i1 - i0):
+                continue
+            if sval is None and h["agg"] != "joint":
+                continue
+            pm["members"] += 1
+            pm["amber_hits"] += bool(ah)
+            pm["red_hits"] += bool(rh)
+            if sval is not None:
+                stat_vals.append(sval)
+        if pm["members"]:
+            per_model[model_ids[m_idx]] = pm
+    return per_model, stat_vals
+
+
+def _score_tests(zone_models, native_all, i0, i1, model_ids):
+    """{hazard id: members and probability} at the test thresholds (TESTS), counted and weighted like the hazards."""
+    out = {}
+    for t in TESTS:
+        base = next(h for h in HAZARDS if h["id"] == t["hazard"])
+        per_model, _ = _count_hits({**base, "amber": t["level"], "red": t["level"]}, zone_models, native_all, i0, i1, model_ids)
+        if per_model:
+            out[t["hazard"]] = {"members": sum(v["members"] for v in per_model.values()),
+                                "p": round(sum(v["amber_hits"] / v["members"] for v in per_model.values()) / len(per_model), 3)}
+    return out
+
+
 def _score_window(zone_models, times, day_str, i0, i1, model_ids=None):
     native_all = _native(times)
     model_ids = model_ids or [f"model{k + 1}" for k in range(len(zone_models))]
@@ -406,37 +463,11 @@ def _score_window(zone_models, times, day_str, i0, i1, model_ids=None):
     worst = "green"
     models_contributing = set()
     for h in HAZARDS:
-        i2 = min(len(times), i1 + carry_hours(h))   # the window, then the steps carried in to finish a run
-        amber_hits = red_hits = total = 0
-        stat_vals = []
-        hazard_models = set()
-        per_model = {}
-        for m_idx, zm in enumerate(zone_models):
-            pm = {"members": 0, "amber_hits": 0, "red_hits": 0}
-            members = member_series(zm["hourly"], h["var"])
-            if members:
-                models_contributing.add(m_idx)
-                hazard_models.add(m_idx)
-            with_members = member_series(zm["hourly"], h["with"]["var"]) if h["agg"] == "joint" else None
-            for k, m in enumerate(members):
-                m2 = with_members[k][i0:i2] if (with_members and k < len(with_members)) else None
-                ah, rh, sval = member_hits_day(h, m[i0:i2], m2, native_all[i0:i2], own=i1 - i0)
-                if h["agg"] == "joint" and m2 is None:
-                    continue
-                if sval is None and h["agg"] != "joint":
-                    continue
-                total += 1
-                pm["members"] += 1
-                if ah:
-                    amber_hits += 1
-                    pm["amber_hits"] += 1
-                if rh:
-                    red_hits += 1
-                    pm["red_hits"] += 1
-                if sval is not None:
-                    stat_vals.append(sval)
-            if pm["members"]:
-                per_model[model_ids[m_idx]] = pm
+        per_model, stat_vals = _count_hits(h, zone_models, native_all, i0, i1, model_ids)
+        total = sum(v["members"] for v in per_model.values())
+        amber_hits = sum(v["amber_hits"] for v in per_model.values())
+        red_hits = sum(v["red_hits"] for v in per_model.values())
+        models_contributing.update(per_model)
         if total == 0:
             continue
         # Each model weighs the same, whatever its member count (16 Nov 2026; pooled by count, ECMWF's
@@ -461,13 +492,14 @@ def _score_window(zone_models, times, day_str, i0, i1, model_ids=None):
             "p_amber": round(pa, 3), "term_amber": ta["term"], "band_amber": ta["band_label"],
             "p_red": round(pr, 3), "term_red": tr["term"], "band_red": tr["band_label"],
             "median": med, "p90": p90, "colour": col,
-            "models": len(hazard_models), "by_model": per_model,
+            "models": len(per_model), "by_model": per_model,
         }
         if capped_from:   # the matrix colour before the hazard's cap (low cloud cover and the trials)
             hazards_out[h["id"]]["capped_from"] = capped_from
     # No model sent a value for any hazard: no data (drawn grey), never green.
     return {**head, "colour": worst if hazards_out else "none",
-            "models_present": len(models_contributing), "hazards": hazards_out}
+            "models_present": len(models_contributing), "hazards": hazards_out,
+            "tests": _score_tests(zone_models, native_all, i0, i1, model_ids)}
 
 
 def load_zones(points_path=None, entities_path=None):
@@ -514,6 +546,7 @@ def build_forecast_doc(zones, by_model, days=7, generated_at=None, runs=None, gr
             day_dt = datetime.strptime(d["day"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
             d["night"] = astro.night(z["lat"], z["lon"], day_dt)
             d["sun"] = astro.sun_day(z["lat"], z["lon"], day_dt)
+        first = datetime.strptime(z_days[0]["day"], "%Y-%m-%d").replace(tzinfo=timezone.utc) if z_days else None
         zone_id = z.get("zone_id", z["id"])
         out_zones.append({
             "id": z["id"], "zone_id": zone_id, "role": z.get("role", "reference"), "name": z["name"],
@@ -525,6 +558,8 @@ def build_forecast_doc(zones, by_model, days=7, generated_at=None, runs=None, gr
             "no_metar_since": z.get("no_metar_since"),
             "grid": (grids[i] if grids else None),
             "days": z_days,
+            # The night that began on the evening before the first day: in the Americas it can still be under way.
+            "night_before": astro.night(z["lat"], z["lon"], first - timedelta(days=1)) if first else None,
             # The part of the fourth UTC day inside 72 hours of the first scored hour (None when day 0 is whole).
             "window_end": window_end,
         })
@@ -548,6 +583,7 @@ def build_forecast_doc(zones, by_model, days=7, generated_at=None, runs=None, gr
         "ceiling": ceiling or {"source": gefs.SOURCE["id"], "state": "unavailable", "why": "not read", "run_time": None},
         "source": "Open-Meteo Ensemble API (open-meteo.com, CC BY 4.0); sun and moon computed (Meeus)",
         "hazards": [{k: v for k, v in h.items()} for h in HAZARDS],
+        "tests": [dict(t) for t in TESTS],   # scored only; never a colour and never in the feed
         "zones": out_zones,
     }
 

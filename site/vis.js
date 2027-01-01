@@ -1,5 +1,5 @@
 import { likelihoodLabel } from "./vendor/tic-doctrine.js";
-import { setup as setupDetail } from "./locdetail.js";
+import { setup as setupDetail, tonight } from "./locdetail.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -12,6 +12,7 @@ function fmtDay(iso) {
   const d = new Date(iso + "T00:00:00Z");
   return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
+const fmtHead = (iso) => fmtDay(iso).replace(/^(\w+) /, '<span class="wd">$1</span> ');   // a phone puts the weekday on its own line
 
 const T = window.TicTime;
 // Two runs a day, but GitHub starts scheduled runs late on this account (gaps of up to about 16 hours measured,
@@ -44,6 +45,8 @@ function timePair(iso, tz) {
 const when = (g) => (T ? T.format(g, { year: true }) : g.replace("T", " ").slice(0, 16) + " UTC");
 
 const RANK = { green: 0, yellow: 1, amber: 2, red: 3 };
+// A day's heading: the colour word, its first letter for a phone's closed row, and the day for a phone's open row.
+const dayHead = (day, word, letter) => `<div class="day-head"><span class="day-name">${esc(fmtDay(day))}: </span><span class="day-word">${esc(word)}</span><span class="day-letter" aria-hidden="true">${esc(letter)}</span></div>`;
 
 // The threshold that explains a hazard's colour under the matrix, and its probability: Amber can come from a 20%
 // chance of the red threshold, Yellow from a 5% chance of it.
@@ -62,19 +65,21 @@ function dayCell(d, hz) {
     const lim = hz[k] ? ` ${limit(hz[k])(level)}` : "";
     const term = likelihoodLabel(Math.max(0.01, Math.min(0.99, p || 0.01)));
     const sev = level === "red" && v.colour !== "red" ? ' <span class="small" title="This colour comes from the chance of the severe (red) threshold. Yellow starts at 5%, Amber at 20%, Red at 45%.">(severe threshold)</span>' : "";
-    return `<div class="driver-line"><b>${esc(hz[k]?.name || k)}${esc(lim)}</b>: ${esc(term)} · <span class="mono">${Math.round(p * 100)}%</span>${sev}</div>`;
+    const trial = v.capped_from && k === "tstorm" ? ` <span class="small" title="This hazard is on trial and shown at most ${esc(v.colour)}; without the cap this cell would be ${esc(v.capped_from)}.">(on trial: ${esc(v.capped_from)} without the cap)</span>` : "";
+    return `<div class="driver-line"><b>${esc(hz[k]?.name || k)}${esc(lim)}</b>: ${esc(term)} · <span class="mono">${Math.round(p * 100)}%</span>${sev}${trial}</div>`;
   });
-  if (d.short) return '<td class="day-cell col-none"><div class="day-head">TOO SHORT</div><div class="driver-line">Too little of this UTC day was left at the build to judge a hazard</div></td>';
-  if (d.colour === "none") return '<td class="day-cell col-none"><div class="day-head">NO DATA</div><div class="driver-line">No model sent values for this day</div></td>';
-  return `<td class="day-cell col-${esc(d.colour)}"><div class="day-head">${esc(d.colour.toUpperCase())}</div>${
+  if (d.short) return `<td role="cell" class="day-cell col-none">${dayHead(d.day, "TOO SHORT", "–")}<div class="driver-line">Too little of this UTC day was left at the build to judge a hazard</div></td>`;
+  if (d.colour === "none") return `<td role="cell" class="day-cell col-none">${dayHead(d.day, "NO DATA", "–")}<div class="driver-line">No model sent values for this day</div></td>`;
+  return `<td role="cell" class="day-cell col-${esc(d.colour)}">${dayHead(d.day, d.colour.toUpperCase(), d.colour[0].toUpperCase())}${
     lines.join("") || '<div class="driver-line">All hazards below Yellow</div>'
   }</td>`;
 }
 
 function nightCell(n, tz) {
+  if (!n) return '<td role="cell" class="night-cell"><div>No current night in this forecast</div></td>';
   const lowH = Math.floor((n.dark_low_light_min || 0) / 60);
   const lowM = (n.dark_low_light_min || 0) % 60;
-  return `<td class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · low-light dark <span class="mono">${lowH}h ${lowM}m</span></div>
+  return `<td role="cell" class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · <span title="The time with the sun more than 12° below the horizon and the moon down or under a quarter lit">low-light dark</span> <span class="mono">${lowH}h ${lowM}m</span></div>
     <div>Sunset ${timePair(n.sunset_dusk, tz)}</div>
     <div>Civil dusk ${timePair(n.civil_dusk, tz)}</div>
     <div>Civil dawn ${timePair(n.civil_dawn, tz)}</div>
@@ -137,23 +142,34 @@ function reachList() {
     .map((x) => `<li><b>${esc(x.z.station)} · ${esc(x.z.icao)}</b>: ${esc(reachCompact(x))}</li>`).join("")}</ul>`;
 }
 
+// Rows opened on a phone, by point id, so a redraw (a new time zone) keeps them open.
+const OPEN = new Set();
+function setRow(tr, on) {
+  const id = tr.id.replace(/^zone-/, "");
+  if (on) OPEN.add(id); else OPEN.delete(id);
+  tr.classList.toggle("open", on);
+  tr.querySelector(".row-open")?.setAttribute("aria-expanded", String(on));
+}
+
 function rowHead(z) {
   // The station opens the point's detail pop-up (locdetail.js); the button carries the point id.
   const btn = `<button type="button" class="loc-open" data-loc="${esc(z.id)}" title="Forecast, charts and climate for ${esc(z.station)}">${esc(z.station)} · ${esc(z.icao)}</button>`;
   const short = reachShort(REACH[z.id]);
-  const mark = short ? `<span class="cig-reach" title="${esc(reachLong(REACH[z.id]))}">${esc(short)}</span>` : "";
-  const nm = z.no_metar_since ? `<span class="no-metar" title="No METAR from this station since ${esc(z.no_metar_since)}, so its forecasts cannot be checked">Not scored: no report since ${esc(z.no_metar_since)}</span>` : "";
-  const meta = `${btn} <span class="mono">(${z.lat.toFixed(2)}, ${z.lon.toFixed(2)})</span>${mark}${nm}`;
+  const mark = short ? `<span class="cig-reach row-more" title="${esc(reachLong(REACH[z.id]))}">${esc(short)}</span>` : "";
+  const nm = z.no_metar_since ? `<span class="no-metar row-more" title="No METAR from this station since ${esc(z.no_metar_since)}, so its forecasts cannot be checked">Not scored: no report since ${esc(z.no_metar_since)}</span>` : "";
+  const meta = `${btn} <span class="mono row-more">(${z.lat.toFixed(2)}, ${z.lon.toFixed(2)})</span>${mark}${nm}`;
+  const open = `<button type="button" class="row-open" aria-expanded="${OPEN.has(z.id)}">Days<span class="sr"> at ${esc(z.station)}</span></button>`;
   if (z.role === "alternate") {
-    return `<th scope="row" class="alt-head"><span class="sr">${esc(z.name)}, </span>Alternate point<span class="station-meta">${meta}</span></th>`;
+    return `<th scope="row" role="rowheader" class="alt-head"><span><span class="sr">${esc(z.name)}, </span>Alternate point</span><span class="station-meta">${meta}</span>${open}</th>`;
   }
-  return `<th scope="row">${esc(z.name)}<span class="station-meta">${meta}</span></th>`;
+  return `<th scope="row" role="rowheader"><span>${esc(z.name)}</span><span class="station-meta">${meta}</span>${open}</th>`;
 }
 
 function limit(h) {                               // "≥ 65 km/h", "≤ 3000 m", "≤ 0 C with ≥ 1 mm/h"
   const op = (dir) => (dir === "above" ? "≥ " : "≤ ");
+  const [u1, u2] = String(h.unit || "").split(" + ");   // a joint hazard's unit: "C + mm/h", "J/kg + mm/h"
   return (level) => (h.with
-    ? `${op(h.dir)}${+h[level]} C with ${op(h.with.dir)}${+h.with[level]} mm/h`
+    ? `${h.var === "cape" ? "CAPE " : ""}${op(h.dir)}${+h[level]} ${u1 || "C"} with ${op(h.with.dir)}${+h.with[level]} ${u2 || "mm/h"}`
     : `${op(h.dir)}${+h[level]} ${h.unit}`);
 }
 
@@ -192,16 +208,16 @@ async function init() {
   const dayHours = doc.zones[0]?.days?.[0]?.hours ?? 24;   // today's column counts only the hours still ahead
   const dayFrom = doc.zones[0]?.days?.[0]?.from;
   const thead = document.getElementById("vis-thead");
-  thead.innerHTML = `<tr><th scope="col">Zone and forecast point</th>${days
-    .map((d, i) => `<th scope="col">${esc(fmtDay(d))}${i === 0 && dayHours < 24 ? `<span class="station-meta">${esc(`from ${T ? T.format(dayFrom) : dayFrom.replace("T", " ") + " UTC"}`)}</span>` : ""}</th>`)
-    .join("")}<th scope="col">Tonight’s light</th></tr>`;
+  thead.innerHTML = `<tr role="row"><th scope="col" role="columnheader">Zone and forecast point</th>${days
+    .map((d, i) => `<th scope="col" role="columnheader">${fmtHead(d)}${i === 0 && dayHours < 24 ? `<span class="station-meta">${esc(`from ${T ? T.format(dayFrom) : dayFrom.replace("T", " ") + " UTC"}`)}</span>` : ""}</th>`)
+    .join("")}<th scope="col" role="columnheader">Tonight’s light</th></tr>`;
 
   const tbody = document.getElementById("vis-tbody");
   tbody.innerHTML = (doc.zones || [])
-    .map((z) => `<tr id="zone-${esc(z.id)}" class="${z.role === "alternate" ? "alt-row" : "ref-row"}">
+    .map((z) => `<tr role="row" id="zone-${esc(z.id)}" class="${z.role === "alternate" ? "alt-row" : "ref-row"}${OPEN.has(z.id) ? " open" : ""}">
         ${rowHead(z)}
         ${(z.days || []).map((d) => dayCell(d, hz)).join("")}
-        ${nightCell(z.days?.[0]?.night || {}, z.tz)}
+        ${nightCell(tonight([z.night_before, ...(z.days || []).map((d) => d.night)]), z.tz)}
       </tr>`)
     .join("");
 
@@ -220,11 +236,25 @@ async function init() {
 
 // A link to a zone's row (#zone-..., from COP) lands before the rows are drawn; land it once they are
 // (19 Nov 2026: every row below the first stopped 1,800 to 3,400 px short).
-function land() {
+function hashTarget() {
   const id = location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : "";
   const el = id ? document.getElementById(id) : null;
+  if (el && el.matches("#vis-tbody > tr")) setRow(el, true);   // on a phone the linked row arrives open
+  return el;
+}
+function land() {
+  const el = hashTarget();
   if (el) el.scrollIntoView({ block: "start" });
 }
+window.addEventListener("hashchange", hashTarget);
+
+// A phone's closed row opens from its button or a tap on its colours; its button closes it.
+document.getElementById("vis-tbody").addEventListener("click", (ev) => {
+  const tr = ev.target.closest("tr");
+  if (!tr) return;
+  if (ev.target.closest(".row-open")) setRow(tr, !tr.classList.contains("open"));
+  else if (ev.target.closest(".day-cell") && !tr.classList.contains("open")) setRow(tr, true);
+});
 
 init().then((doc) => { land(); setupDetail({ hazardList: doc.hazards || [], points: doc.zones || [] }); }, () => {});
 if (T) { T.mountSettings(document.getElementById("time-settings")); T.onChange(() => init()); }

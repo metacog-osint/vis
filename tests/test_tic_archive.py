@@ -432,6 +432,44 @@ class GzipMatchTests(Base):
         with self.assertRaises(ta.ArchiveError):
             self.restored()
 
+    def rewrite_after_scan(self, rel, data):
+        """Put once with the file rewritten between the scan and the tar, as a running collector would."""
+        latest = self.arch.latest
+
+        def hooked(work):
+            self.write(rel, data)
+            return latest(work)
+
+        self.arch.latest = hooked
+        try:
+            return self.put()
+        finally:
+            self.arch.latest = latest
+
+    def test_file_rewritten_during_put_is_indexed_as_stored(self):
+        for rel, old, new in (("status.json", b"old", b"newer"), ("s.gz", gz(b"old", 1), gz(b"newer", 2))):
+            with self.subTest(rel):
+                self.write(rel, old)
+                r = self.rewrite_after_scan(rel, new)
+                self.assertEqual(self.index(r)[rel]["sha256"], ta.hashlib.sha256(new).hexdigest())
+                self.assertEqual(self.restored()[rel], new)
+                (self.src / rel).unlink()
+                self.tearDown()
+                self.setUp()
+
+    def test_restore_writes_good_files_and_reports_the_bad_one(self):
+        self.write("a.txt", "one")
+        self.write("b.txt", "two")
+        r = self.put()
+        doc = r["doc"]
+        doc["files"][0]["sha256"] = "0" * 64
+        name = next(n for n in self.store.assets(r["tag"]) if n.endswith(".files.json"))
+        (self.store.root / r["tag"] / name).write_text(json.dumps(doc), encoding="utf-8")
+        dest = Path(self.td.name) / "partial"
+        with self.assertRaisesRegex(ta.ArchiveError, "sha256 mismatch"):
+            self.arch.restore(dest)
+        self.assertEqual([p.name for p in dest.iterdir()], ["b.txt"])
+
     def test_dry_run_with_reuse(self):
         self.write("a.gz", gz(b"a", 1))
         self.put()
@@ -654,13 +692,125 @@ class GhReadTests(unittest.TestCase):
         self.assertEqual((len(calls), waits), (1 + len(ta.RETRY_WAITS), list(ta.RETRY_WAITS)))
 
     def test_other_failures_are_not_tried_again(self):
-        for msg in ("gh: Not Found (HTTP 404)", "HTTP 401: Bad credentials", "HTTP 403: rate limit exceeded",
+        for msg in ("gh: Not Found (HTTP 404)", "HTTP 401: Bad credentials", "HTTP 403: Forbidden",
                     "could not resolve host"):
             calls, waits = [], []
             s = self.flaky({"list": (1, msg)}, calls, waits)
             with self.assertRaises(ta.ArchiveError):
                 s.tags("relief-")
             self.assertEqual((calls, waits), (["list"], []), msg)
+
+    LIMIT = ("gh: API rate limit exceeded for user ID 1. If you reach out to GitHub Support for help, please include "
+             "the request ID (HTTP 403)")
+
+    def limited(self, reset_in: float, message: str = LIMIT, spent: bool = True):
+        """A store whose account has used up its request limit until `reset_in` seconds from now. Every call but the
+        limit lookup is refused until then; the clock moves only when the store sleeps."""
+        now, calls, waits = [1_000_000.0], [], []
+        reset = now[0] + reset_in
+
+        def sleep(seconds):
+            waits.append(seconds)
+            now[0] += seconds
+
+        def runner(args):
+            if args[:2] == ["api", "rate_limit"]:
+                left = 0 if spent and now[0] < reset else 5000
+                return f"{left} {reset:.0f}\n4000 {reset:.0f}\n"
+            if args[-2:] == ["--jq", ".visibility"]:
+                return "private\n"
+            calls.append(args[1] if args[0] == "release" else args[1].rsplit("/", 1)[0])
+            if now[0] < reset:
+                raise ta.ArchiveError(f"gh {args[0]} {args[1]} failed: {message}")
+            if args[1] == "download":
+                (Path(args[-1]) / "a.tar.gz").write_bytes(b"whole")
+            return "relief-raw-2026-12\n" if args[1] == "graphql" else ""
+        return ta.GhStore("x/y", runner, sleep=sleep, clock=lambda: now[0]), calls, waits
+
+    def test_a_used_up_limit_is_waited_out_to_its_reset(self):
+        s, calls, waits = self.limited(120)
+        self.assertEqual(s.tags("relief-"), ["relief-raw-2026-12"])
+        self.assertEqual(len(calls), 2)
+        (wait,) = waits
+        self.assertTrue(120 + ta.LIMIT_SPREAD[0] <= wait <= 120 + ta.LIMIT_SPREAD[1], wait)
+
+    def test_a_reset_past_the_set_limit_fails_at_once_and_says_when(self):
+        s, calls, waits = self.limited(ta.LIMIT_WAIT + 60)
+        with self.assertRaisesRegex(ta.ArchiveError, r"resets at \d{8}T\d{6}Z.*API rate limit exceeded"):
+            s.tags("relief-")
+        self.assertEqual((len(calls), waits), (1, []))
+
+    def test_a_step_can_allow_a_longer_wait(self):
+        old = os.environ.get(ta.LIMIT_WAIT_ENV)
+        os.environ[ta.LIMIT_WAIT_ENV] = "2700"
+        try:
+            s, calls, waits = self.limited(2400)
+            self.assertEqual(s.tags("relief-"), ["relief-raw-2026-12"])
+            self.assertEqual(len(waits), 1)
+        finally:
+            os.environ.pop(ta.LIMIT_WAIT_ENV)
+            if old is not None:
+                os.environ[ta.LIMIT_WAIT_ENV] = old
+
+    def test_a_limit_with_no_reset_time_is_tried_again_up_to_the_set_limit(self):
+        s, calls, waits = self.limited(10_000, "You have exceeded a secondary rate limit", spent=False)
+        with self.assertRaisesRegex(ta.ArchiveError, "secondary rate limit"):
+            s.tags("relief-")
+        self.assertEqual(waits, [ta.LIMIT_PAUSE] * (ta.LIMIT_WAIT // ta.LIMIT_PAUSE))
+
+    def test_a_download_whose_release_is_hidden_by_the_limit_is_tried_again(self):
+        with tempfile.TemporaryDirectory() as td:
+            s, calls, waits = self.limited(100, "release not found")
+            self.assertEqual(s.download("t", "a.tar.gz", Path(td)).read_bytes(), b"whole")
+            self.assertEqual((calls, len(waits)), (["download", "download"], 1))
+            s, calls, waits = self.limited(100, "release not found", spent=False)
+            with self.assertRaisesRegex(ta.ArchiveError, "release not found"):
+                s.download("t", "a.tar.gz", Path(td))
+            self.assertEqual((calls, waits), (["download"], []))
+
+    def test_create_and_a_whole_put_wait_for_the_limit(self):
+        s, calls, waits = self.limited(100)
+        s._tags = []                                    # the limit runs out between the listing and the write
+        s.create("relief-raw-2026-13")
+        self.assertEqual((calls.count("create"), len(waits)), (2, 1))
+
+        class Refused(ta.DirStore):                     # the first upload is refused; the store waited, then raised
+            tries = 0
+
+            def upload(self, tag, paths):
+                self.tries += 1
+                if self.tries == 1:
+                    raise ta.ArchiveError("gh release upload failed: API rate limit exceeded")
+                super().upload(tag, paths)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "a.txt").write_bytes(b"x")
+            sleep, ta.time.sleep = ta.time.sleep, lambda seconds: None
+            try:
+                r = ta.Archive(Refused(Path(td) / "store"), "testprog", "raw").put(src, now=T0)
+            finally:
+                ta.time.sleep = sleep
+            self.assertEqual(r["status"], "uploaded")
+
+    def test_a_refused_upload_waits_but_is_not_repeated_by_the_store(self):
+        s, calls, waits = self.limited(100)
+        with self.assertRaises(ta.ArchiveError):
+            s.upload("t", [Path("x.tar.gz")])
+        self.assertEqual((calls, len(waits)), (["upload"], 1))
+
+    def test_listings_are_read_once_and_again_after_a_write(self):
+        calls, waits = [], []
+        s = self.flaky({}, calls, waits)
+        for _ in range(3):
+            s.tags("relief-")
+            s.assets("t").clear()                       # a caller's copy, never the kept listing
+        self.assertEqual(calls, ["list", "lookup", "assets"])
+        self.assertEqual(s.assets("t"), {"a.tar.gz": 12})
+        s.upload("t", [Path("x.tar.gz")])
+        s.assets("t")
+        s.tags("relief-")
+        self.assertEqual(calls[3:], ["upload", "lookup", "assets", "list"])
 
     def test_the_default_wait_is_time_sleep(self):
         waits = []

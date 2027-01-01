@@ -516,7 +516,8 @@ def aurora_line(day: dict, qd: float, sun: dict) -> dict | None:
         line["state"] = "no-dark"
         return line
     # NOAA's forecast Kp in the windows that are dark at the point
-    wins = [(w, sun["dark_min_by_window"][i]) for i, w in enumerate(day.get("kp") or []) if i < 8]
+    # by each window's own hour: today's list starts at the first window that has not ended.
+    wins = [(w, sun["dark_min_by_window"][utc(w["start"]).hour // 3]) for w in day.get("kp") or []]
     dark_w = [w for w, m in wins if m >= 60]
     if dark_w:
         line["dark_windows"] = len(dark_w)
