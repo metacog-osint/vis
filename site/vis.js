@@ -79,7 +79,7 @@ function nightCell(n, tz) {
   if (!n) return '<td role="cell" class="night-cell"><div>No current night in this forecast</div></td>';
   const lowH = Math.floor((n.dark_low_light_min || 0) / 60);
   const lowM = (n.dark_low_light_min || 0) % 60;
-  return `<td role="cell" class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · low-light dark <span class="mono">${lowH}h ${lowM}m</span></div>
+  return `<td role="cell" class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · <span title="The time with the sun more than 12° below the horizon and the moon down or under a quarter lit">low-light dark</span> <span class="mono">${lowH}h ${lowM}m</span></div>
     <div>Sunset ${timePair(n.sunset_dusk, tz)}</div>
     <div>Civil dusk ${timePair(n.civil_dusk, tz)}</div>
     <div>Civil dawn ${timePair(n.civil_dawn, tz)}</div>

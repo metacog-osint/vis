@@ -30,6 +30,17 @@ let hazards = {};          // hazard thresholds from data/forecast.json, set by 
 let current = null;        // the open point's id
 let opener = null;         // the element focus returns to on close
 
+// Where each part of the pop-up comes from: measured at the station, the airfield's own forecast, a model forecast or
+// computed. The hover text names the source.
+const FROM = {
+  metar: ["Measured", "Measured at the station: its routine weather report, from the NOAA Aviation Weather Center."],
+  taf: ["Official forecast", "The airfield's official forecast, issued by its weather service, from the NOAA Aviation Weather Center."],
+  ens: ["Forecast", "The share of ensemble members that reach each threshold. It is a chance and does not report what happened."],
+  det: ["Forecast", "Open-Meteo's best-match models. The past days are the models' own analysis and are not station observations."],
+  sun: ["Computed", "Computed by Vis from the positions of the sun and the moon, with Meeus's formulas."],
+};
+const sourceTag = (k) => ` <span class="loc-tag loc-from" title="${esc(FROM[k][1])}">${esc(FROM[k][0])}</span>`;
+
 function esc(s) {
   return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
@@ -304,7 +315,7 @@ function nowCard(doc, nowMs) {
     const tag = old
       ? `<span class="loc-tag loc-tag-old" title="Over ${METAR_OLD_MIN} minutes old, so its flight category is not shown">old report</span>`
       : m.flight_category ? `<span class="loc-tag" title="Flight category in this report: VFR, MVFR, IFR or LIFR">${esc(m.flight_category)}</span>` : "";
-    return `<div class="loc-card"><h3>Latest METAR ${tag}</h3>
+    return `<div class="loc-card"><h3>Latest METAR ${tag}${sourceTag("metar")}</h3>
       <p class="loc-big">${deg(m.temp_c)} <span class="small">dew point ${deg(m.dewpoint_c)}</span></p>
       <dl class="loc-dl"><dt>Report</dt><dd>${esc(when(m.obs_time))}${age !== null ? ` <span class="${old ? "loc-old" : ""}">(${esc(ago(age))})</span>` : ""}</dd>
       <dt>Wind</dt><dd>${esc(wind)}</dd><dt>Visibility</dt><dd>${esc(m.visibility ?? "–")} sm</dd>
@@ -339,7 +350,7 @@ export function sunCard(doc, nowMs = Date.now()) {
   const s = doc.today?.sun || {};
   const n = tonight([doc.night_before, ...(doc.ensemble_days || []).map((d) => d.night)], nowMs);
   const rise = s.polar === "polar_night" ? "no sunrise (polar night)" : s.polar === "midnight_sun" ? "sun up all day" : null;
-  return `<div class="loc-card"><h3>Sun and moon ${s.day ? `<span class="small">${esc(s.day)} local</span>` : ""}</h3>
+  return `<div class="loc-card"><h3>Sun and moon${sourceTag("sun")} ${s.day ? `<span class="small">${esc(s.day)} local</span>` : ""}</h3>
     <dl class="loc-dl">${rise ? `<dt>Sun</dt><dd>${esc(rise)}</dd>` : `<dt>Sunrise</dt><dd>${pair(s.sunrise)}</dd><dt>Sunset</dt><dd>${pair(s.sunset)}</dd>`}
     <dt>Day length</dt><dd>${hm(s.day_length_min)}</dd><dt>Solar noon</dt><dd>${pair(s.solar_noon)} (sun ${num(s.noon_altitude_deg, 0)}° up)</dd>
     ${n ? `<dt>Night</dt><dd>from the evening of ${esc(n.day)}</dd>
@@ -477,7 +488,7 @@ function tafBlock(doc, nowMs) {
   const t = doc.now?.taf;
   const st = tafState(t, nowMs);
   if (st === "current") {
-    return `<h3 class="loc-h">TAF <span class="small">issued ${esc(when(t.issued))}; valid ${esc(when(t.valid_from))} to ${esc(when(t.valid_to))}</span></h3>
+    return `<h3 class="loc-h">TAF${sourceTag("taf")} <span class="small">issued ${esc(when(t.issued))}; valid ${esc(when(t.valid_from))} to ${esc(when(t.valid_to))}</span></h3>
       <p class="loc-raw mono">${esc(t.raw)}</p>`;
   }
   const why = st === "ended" ? ` The last one Vis holds ran to ${esc(when(t.valid_to))}.` : "";
@@ -511,10 +522,10 @@ function render(doc, body) {
   body.innerHTML = `
     ${doc.errors?.length ? `<p class="stale">${esc(doc.errors.filter((e) => !e.startsWith("climate") && !e.startsWith("night")).length ? "Some of this location's data could not be fetched in the last build; the parts shown are what came back." : "Climatology for this point is still being built (a few points a day); normals and records follow.")}</p>` : ""}
     <div class="loc-cards">${nowCard(doc, nowMs)}${todayCard(doc)}${sunCard(doc)}${nightCard(doc)}${siteCard(doc)}</div>
-    <h3 class="loc-h">Ensemble outlook <span class="small">(the table's stoplight for this point)</span></h3>${outlook(doc)}
-    <h3 class="loc-h">Model by model <span class="small">(the two ensembles behind the outlook, side by side)</span></h3>
+    <h3 class="loc-h">Ensemble outlook${sourceTag("ens")} <span class="small">(the table's stoplight for this point)</span></h3>${outlook(doc)}
+    <h3 class="loc-h">Model by model${sourceTag("ens")} <span class="small">(the two ensembles behind the outlook, side by side)</span></h3>
     <div id="loc-models"></div>
-    <h3 class="loc-h">Forecast and the past week <span class="small">(Open-Meteo best-match models; times in your zone, days in the station's)</span></h3>
+    <h3 class="loc-h">Forecast and the past week${sourceTag("det")} <span class="small">(Open-Meteo best-match models; times in your zone, days in the station's)</span></h3>
     <div id="loc-charts"></div>
     <h3 class="loc-h">Trend against normal</h3>${trendText(doc.trends)}
     <h3 class="loc-h">Day by day</h3>${dailyTable(doc)}

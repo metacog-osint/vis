@@ -32,13 +32,14 @@
 
 .loc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 14px; }
 .loc-card { border: 1px solid var(--rule); border-radius: 6px; padding: 12px 14px; background: var(--bg); }
-.loc-card h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; display: flex; gap: 8px; align-items: baseline; }
+.loc-card h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
 .loc-big { font-size: 22px; font-weight: 600; margin: 2px 0 8px; }
 .loc-big .small { font-size: 12.5px; font-weight: 400; }
 .loc-tag {
   font-size: 12px; font-weight: 600; padding: 1px 6px; border-radius: 3px;
   border: 1px solid var(--rule); background: var(--card); color: var(--ink);
 }
+.loc-from { font-weight: 400; border-style: dashed; white-space: nowrap; cursor: help; }
 .loc-tag-old { border-color: #E0A867; background: #FFE6C7; color: #5A2C00; }
 .loc-old { color: #8A3B00; }
 .loc-also { color: #5A6B80; }
