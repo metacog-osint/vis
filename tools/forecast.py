@@ -130,6 +130,16 @@ HAZARDS = [
      "why": "2 m air temperature <= -15 / -25 C on two consecutive 3-hourly steps; cold-injury, battery and hydraulic limits"},
 ]
 
+# Lower thresholds for three hazards that no station had reached in the first six weeks of scoring. They test whether the
+# forecasts tell apart the days that do and do not reach a level, and nothing else: they set no colour and are not in the
+# feed. Each is the most severe level that at least three stations reached under the scoring rule in the raw reports of
+# 19 Nov to 6 Dec 2026 (research/test-thresholds/levels.py). tools/verify.py scores them apart from the hazards.
+TESTS = [
+    {"hazard": "wind", "level": 35.0, "unit": "km/h"},
+    {"hazard": "heat", "level": 34.0, "unit": "C"},
+    {"hazard": "cold", "level": -2.0, "unit": "C"},
+]
+
 COLOUR_RANK = {"green": 0, "yellow": 1, "amber": 2, "red": 3}
 
 
@@ -405,6 +415,44 @@ def score_window_end(zone_models, now, model_ids=None, hours=WINDOW_HOURS):
     return d
 
 
+def _count_hits(h, zone_models, native_all, i0, i1, model_ids):
+    """({model id: its members and how many reach each threshold}, the members' summary values) for one hazard over one
+    window. A model that sent no value for the window is not in the first."""
+    i2 = min(len(native_all), i1 + carry_hours(h))   # the window, then the steps carried in to finish a run
+    per_model, stat_vals = {}, []
+    for m_idx, zm in enumerate(zone_models):
+        pm = {"members": 0, "amber_hits": 0, "red_hits": 0}
+        members = member_series(zm["hourly"], h["var"])
+        with_members = member_series(zm["hourly"], h["with"]["var"]) if h["agg"] == "joint" else None
+        for k, m in enumerate(members):
+            m2 = with_members[k][i0:i2] if (with_members and k < len(with_members)) else None
+            ah, rh, sval = member_hits_day(h, m[i0:i2], m2, native_all[i0:i2], own=i1 - i0)
+            if h["agg"] == "joint" and not has_pairs(m[i0:i2], m2, own=i1 - i0):
+                continue
+            if sval is None and h["agg"] != "joint":
+                continue
+            pm["members"] += 1
+            pm["amber_hits"] += bool(ah)
+            pm["red_hits"] += bool(rh)
+            if sval is not None:
+                stat_vals.append(sval)
+        if pm["members"]:
+            per_model[model_ids[m_idx]] = pm
+    return per_model, stat_vals
+
+
+def _score_tests(zone_models, native_all, i0, i1, model_ids):
+    """{hazard id: members and probability} at the test thresholds (TESTS), counted and weighted like the hazards."""
+    out = {}
+    for t in TESTS:
+        base = next(h for h in HAZARDS if h["id"] == t["hazard"])
+        per_model, _ = _count_hits({**base, "amber": t["level"], "red": t["level"]}, zone_models, native_all, i0, i1, model_ids)
+        if per_model:
+            out[t["hazard"]] = {"members": sum(v["members"] for v in per_model.values()),
+                                "p": round(sum(v["amber_hits"] / v["members"] for v in per_model.values()) / len(per_model), 3)}
+    return out
+
+
 def _score_window(zone_models, times, day_str, i0, i1, model_ids=None):
     native_all = _native(times)
     model_ids = model_ids or [f"model{k + 1}" for k in range(len(zone_models))]
@@ -415,36 +463,11 @@ def _score_window(zone_models, times, day_str, i0, i1, model_ids=None):
     worst = "green"
     models_contributing = set()
     for h in HAZARDS:
-        i2 = min(len(times), i1 + carry_hours(h))   # the window, then the steps carried in to finish a run
-        amber_hits = red_hits = total = 0
-        stat_vals = []
-        hazard_models = set()
-        per_model = {}
-        for m_idx, zm in enumerate(zone_models):
-            pm = {"members": 0, "amber_hits": 0, "red_hits": 0}
-            members = member_series(zm["hourly"], h["var"])
-            with_members = member_series(zm["hourly"], h["with"]["var"]) if h["agg"] == "joint" else None
-            for k, m in enumerate(members):
-                m2 = with_members[k][i0:i2] if (with_members and k < len(with_members)) else None
-                ah, rh, sval = member_hits_day(h, m[i0:i2], m2, native_all[i0:i2], own=i1 - i0)
-                if h["agg"] == "joint" and not has_pairs(m[i0:i2], m2, own=i1 - i0):
-                    continue
-                if sval is None and h["agg"] != "joint":
-                    continue
-                total += 1
-                pm["members"] += 1
-                if ah:
-                    amber_hits += 1
-                    pm["amber_hits"] += 1
-                if rh:
-                    red_hits += 1
-                    pm["red_hits"] += 1
-                if sval is not None:
-                    stat_vals.append(sval)
-            if pm["members"]:   # a model counts only for a window in which it sent values
-                per_model[model_ids[m_idx]] = pm
-                models_contributing.add(m_idx)
-                hazard_models.add(m_idx)
+        per_model, stat_vals = _count_hits(h, zone_models, native_all, i0, i1, model_ids)
+        total = sum(v["members"] for v in per_model.values())
+        amber_hits = sum(v["amber_hits"] for v in per_model.values())
+        red_hits = sum(v["red_hits"] for v in per_model.values())
+        models_contributing.update(per_model)
         if total == 0:
             continue
         # Each model weighs the same, whatever its member count (16 Nov 2026; pooled by count, ECMWF's
@@ -469,13 +492,14 @@ def _score_window(zone_models, times, day_str, i0, i1, model_ids=None):
             "p_amber": round(pa, 3), "term_amber": ta["term"], "band_amber": ta["band_label"],
             "p_red": round(pr, 3), "term_red": tr["term"], "band_red": tr["band_label"],
             "median": med, "p90": p90, "colour": col,
-            "models": len(hazard_models), "by_model": per_model,
+            "models": len(per_model), "by_model": per_model,
         }
         if capped_from:   # the matrix colour before the hazard's cap (low cloud cover and the trials)
             hazards_out[h["id"]]["capped_from"] = capped_from
     # No model sent a value for any hazard: no data (drawn grey), never green.
     return {**head, "colour": worst if hazards_out else "none",
-            "models_present": len(models_contributing), "hazards": hazards_out}
+            "models_present": len(models_contributing), "hazards": hazards_out,
+            "tests": _score_tests(zone_models, native_all, i0, i1, model_ids)}
 
 
 def load_zones(points_path=None, entities_path=None):
@@ -559,6 +583,7 @@ def build_forecast_doc(zones, by_model, days=7, generated_at=None, runs=None, gr
         "ceiling": ceiling or {"source": gefs.SOURCE["id"], "state": "unavailable", "why": "not read", "run_time": None},
         "source": "Open-Meteo Ensemble API (open-meteo.com, CC BY 4.0); sun and moon computed (Meeus)",
         "hazards": [{k: v for k, v in h.items()} for h in HAZARDS],
+        "tests": [dict(t) for t in TESTS],   # scored only; never a colour and never in the feed
         "zones": out_zones,
     }
 

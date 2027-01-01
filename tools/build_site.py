@@ -1010,6 +1010,8 @@ HAZ_NAMES = {"wind": "Strong wind (gusts)", "vis": "Poor visibility (trial)", "h
 # How the "About and limits" list names each hazard tools/verify.py scores (verify.SCORED).
 CHECKED_NAMES = {"wind": "wind", "vis": "visibility", "heat": "heat", "cold": "cold",
                  "ceiling": "the low ceiling trial", "tstorm": "the thunderstorm trial"}
+# The test thresholds' names in the scores table (forecast.TESTS): the level is not an extreme one.
+TEST_NAMES = {"wind": "Wind gusts", "heat": "Heat", "cold": "Cold"}
 # What a thunderstorm row resolves on (tools/verify.py TS_CRITERION, vis-verify/2), short enough for the table.
 TS_SHORT = {"amber": "TS, VCTS or RETS reported", "red": "+TS, TS with hail, or gust ≥ 65 km/h"}
 
@@ -1252,7 +1254,8 @@ def _score_table(cells: list[dict], label: str) -> str:
         lead = "all" if c["lead_days"] == "all" else str(c["lead_days"])
         iv = c.get("interval") or {}
         cls = ' class="skill-all"' if lead == "all" else ""
-        out.append(f'<tr{cls}><td>{escape(HAZ_NAMES.get(c["hazard"], c["hazard"]))} '
+        names = TEST_NAMES if c["level"] == "test" else HAZ_NAMES
+        out.append(f'<tr{cls}><td>{escape(names.get(c["hazard"], c["hazard"]))} '
                    f'({escape(c["level"])})</td><td>{escape(_thr(c))}</td><td>{lead}</td><td>{c["n"]:,}</td>'
                    f'<td>{_num(c.get("station_days"), "{:,}")}</td>'
                    f'<td>{c["events"]:,}</td><td>{c.get("points", 0)} ({c.get("points_with_events", 0)})</td>'
@@ -1291,6 +1294,23 @@ def _band_table(c: dict) -> str:
     return "".join(out)
 
 
+def tests_html(cells: list[dict]) -> str:
+    """The test thresholds: what they are, and their scores once a forecast at one has been resolved."""
+    if not cells:
+        return ""
+    first = [c for c in cells if c["lead_days"] == "all"]
+    names = _and([CHECKED_NAMES.get(c["hazard"], c["hazard"]) for c in first])
+    levels = _and([event_text({"id": c["hazard"], "test": c["threshold"]}, "test") for c in first])
+    out = (f'<h3 class="rel-head">Test thresholds for {names}</h3><p class="small">Stations seldom reach the thresholds that '
+           f'set the colours for {names}, so few events test those forecasts. Vis also forecasts a lower threshold for each '
+           f'one and checks it in the same way: {levels}. These are tests. They set no colour in the table and are not in '
+           'the feed.</p>')
+    if not any(c["n"] for c in first):
+        return out + ('<p class="small">No test forecast has been checked yet, because a forecast is checked after its day '
+                      'has ended.</p>')
+    return out + _score_table([c for c in cells if c["n"]], "Scores at the test thresholds")
+
+
 def verification_html(doc: dict | None) -> str:
     """The "Measured skill" card, rendered at build time from tools/verify.py's scores (escaped, no script): the result
     in sentences, the charts, then the tables, with the rows that saw no event and the method folded."""
@@ -1321,6 +1341,7 @@ def verification_html(doc: dict | None) -> str:
     if empty:
         out.append(f'<details class="terms"><summary>{_plural(len(empty), "row")} with no observed event</summary>'
                    + _score_table(empty, "Measured skill scores with no observed event") + '</details>')
+    out.append(tests_html(doc.get("tests") or []))
     out.append(f'<details class="terms"><summary>How the forecasts are scored</summary><p class="small">Each forecast since 19 Nov 2026 (nothing earlier was stored) is checked against the '
            f'station’s METAR reports once its UTC day has ended: '
            f'{doc.get("resolved", 0):,} forecasts resolved and '

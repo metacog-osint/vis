@@ -849,6 +849,74 @@ class VerifyTests(unittest.TestCase):
             self.assertEqual((got[("20261126T1800", "amber")], got[("20261127T0000", "amber")]), (0, 1))
             self.assertEqual(verify.resolve(fdir, mdir, vdir, now=now), ([], []))
 
+    def test_test_levels_are_forecast_apart_from_the_hazards(self):
+        zones = forecast.load_zones()[:1]
+        windy, calm = (_synthetic_model(hours=72, members=4, gust=g) for g in (45.0, 20.0))
+        doc = forecast.build_forecast_doc(zones, {"ncep_gefs025": [windy], "ecmwf_ifs025": [calm]}, days=3,
+                                          generated_at="2026-10-31T18:00:00Z")
+        day = doc["zones"][0]["days"][0]
+        self.assertEqual(day["tests"], {"wind": {"members": 8, "p": 0.5}, "heat": {"members": 8, "p": 0.0},
+                                        "cold": {"members": 8, "p": 0.0}})
+        self.assertEqual((day["hazards"]["wind"]["p_amber"], day["hazards"]["wind"]["colour"]), (0.0, "green"))
+        self.assertEqual(doc["tests"], forecast.TESTS)
+        self.assertNotIn("35", json.dumps([h for h in doc["hazards"] if h["id"] == "wind"]))
+        # The same weather without the test levels gives the same feed: nothing of them reaches an item.
+        plain = json.loads(json.dumps(doc))
+        del plain["tests"]
+        for d in plain["zones"][0]["days"]:
+            del d["tests"]
+        self.assertEqual(feed_v2.build_feed(doc), feed_v2.build_feed(plain))
+        for t in forecast.TESTS:            # each test level is milder than the hazard's own amber line
+            h = self.HZ[t["hazard"]]
+            self.assertTrue(forecast.hit(h["amber"], t["level"], h["dir"]) and not forecast.hit(t["level"], h["amber"], h["dir"]))
+            self.assertEqual(t["unit"], h["unit"])
+
+    def test_test_levels_are_resolved_and_scored_apart(self):
+        import gzip
+        import tempfile
+        day = "2026-11-28"
+
+        def doc(gen, tests):
+            d = {"day": day, "from": f"{day}T00:00Z", "hazards": {"wind": {"p_amber": 0.1, "p_red": 0.0, "members": 82}}}
+            if tests:
+                d["tests"] = {"wind": {"members": 82, "p": 0.9}}
+            return {"generated_at": gen, "hazards": forecast.HAZARDS, **({"tests": forecast.TESTS} if tests else {}),
+                    "zones": [{"id": "eyvi", "icao": "EYVI", "days": [d]}]}
+
+        with tempfile.TemporaryDirectory() as d:
+            fdir, mdir, vdir = Path(d) / "fc", Path(d) / "metar", Path(d) / "verify"
+            fdir.mkdir()
+            for name, body in (      # the first file was built before the tests existed
+                    ("20261126T1800Z.forecast.gen-20261127T013200Z.json.gz", doc("2026-11-27T01:32:00Z", False)),
+                    ("20261127T0000Z.forecast.gen-20261127T032700Z.json.gz", doc("2026-11-27T03:27:00Z", True))):
+                (fdir / name).write_bytes(gzip.compress(json.dumps(body).encode("utf-8")))
+            metar.append(mdir, [self.rep(f"{day}T{h:02d}:00:00Z", icao="EYVI", wgst_kt=22 if h in (9, 12) else 5)
+                                for h in range(0, 24, 3)])     # 41 km/h on two steps: over the test level, under amber
+            obs, pairs = verify.resolve(fdir, mdir, vdir, now=datetime(2026, 11, 29, 7, 0, tzinfo=timezone.utc))
+            self.assertEqual([("t" in p) for p in pairs], [False, True])
+            self.assertEqual(obs[0]["tests"]["wind"], {"outcome": 1, "threshold": 35.0, "why": None})
+            rows = verify.join_tests(obs, pairs)
+            self.assertEqual([(r["hazard"], r["level"], r["p"], r["outcome"]) for r in rows], [("wind", "test", 0.9, 1)])
+            other = [{**pairs[1], "t": {"wind": [0.9, 82, 40.0]}}]    # made for another level than the one observed
+            self.assertEqual([(r["outcome"], r["why"]) for r in verify.join_tests(obs, other)],
+                             [(None, "observed at another test level")])
+            old = [{k: v for k, v in o.items() if k != "tests"} for o in obs]   # a line stored before the tests
+            self.assertEqual([r["why"] for r in verify.join_tests(old, pairs)], ["no observation line"])
+
+            both = verify.score(verify.join_rows(obs, pairs), tests=rows)
+            alone = verify.score(verify.join_rows(obs, pairs))
+            self.assertEqual({k: v for k, v in both.items() if k not in ("tests", "generated_at")},
+                             {k: v for k, v in alone.items() if k not in ("tests", "generated_at")})
+            wind = next(c for c in both["tests"] if c["hazard"] == "wind" and c["lead_days"] == "all")
+            self.assertEqual((wind["n"], wind["events"], wind["threshold"], wind["unit"]), (1, 1, 35.0, "km/h"))
+            self.assertEqual([(c["hazard"], c["n"]) for c in alone["tests"]], [("wind", 0), ("heat", 0), ("cold", 0)])
+            with_rows, empty = build_site.verification_html(both), build_site.verification_html(alone)
+            self.assertIn("Wind gusts (test)</td><td>≥ 35 km/h</td>", with_rows)
+            self.assertNotIn("No test forecast has been checked yet", with_rows)
+            self.assertIn("gusts of 35 km/h or more, a temperature of 34 °C or more and a temperature of −2 °C or lower", empty)
+            self.assertIn("No test forecast has been checked yet", empty)
+            self.assertNotIn("Test thresholds", build_site.verification_html({**alone, "tests": []}))
+
     def test_score_counts_one_forecast_per_run_and_marks_small_samples(self):
         rows = []
         for i in range(120):
