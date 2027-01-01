@@ -88,7 +88,7 @@ INDEX_HTML = """<!doctype html>
         </details>
       </div>
       <div class="meta-box">
-        <div id="vis-stamp" class="stamp">Loading forecast…</div>
+        <div id="vis-stamp" class="stamp">Generated <!--VIS-GENERATED--></div>
         <div><span id="time-settings"></span></div>
       </div>
     </div>
@@ -97,6 +97,7 @@ INDEX_HTML = """<!doctype html>
   <main id="main" class="wrap">
     <noscript><p class="noscript">This page needs JavaScript to draw its forecasts.</p></noscript>
     <p id="vis-stale" class="stale" role="status" hidden></p>
+<!--VIS-READING-->
     <!-- Sections row (tic-tabs.js from the hub): one group at a time on a phone, a jumping row wider -->
     <div data-tic-tabs>
     <div id="sec-forecast" data-tab-label="Forecast">
@@ -282,7 +283,7 @@ INDEX_HTML = """<!doctype html>
   </dialog>
 
   <footer class="wrap site-foot">
-    <p>A project of <a href="https://theintelligence.company">The Intelligence Company</a>. Forecast generated <span id="vis-asof">…</span>. <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a> (GNU AGPL-3.0). Weather data: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (CC BY 4.0), from NOAA GEFS and ECMWF IFS. Map imagery: NASA GIBS, EUMETSAT, NOAA and ECCC. <a href="#about">About and limits</a> · <a href="#sources">Sources</a>. <a href="https://theintelligence.company/tradecraft/">Tradecraft</a>.</p>
+    <p>A project of <a href="https://theintelligence.company">The Intelligence Company</a>. Forecast generated <span id="vis-asof"><!--VIS-GENERATED--></span>. <a href="https://github.com/metacog-osint/vis" rel="noopener">Source code</a> (GNU AGPL-3.0). Weather data: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (CC BY 4.0), from NOAA GEFS and ECMWF IFS. Map imagery: NASA GIBS, EUMETSAT, NOAA and ECCC. <a href="#about">About and limits</a> · <a href="#sources">Sources</a>. <a href="https://theintelligence.company/tradecraft/">Tradecraft</a>.</p>
     <nav class="tic-data" aria-label="Data and downloads"><span class="tic-data-k">Data and downloads</span>
       <a href="data/feed.geojson">Feed (GeoJSON)</a>
       <a href="data/forecast.json">Forecast data (JSON)</a>
@@ -392,6 +393,13 @@ h1 .sub {
 }
 .meta-box a { color: var(--accent); text-decoration: none; }
 .meta-box a:hover { text-decoration: underline; }
+/* Today's reading: the plain answer above the table, written by tools/build_site.py from the forecast and the scores */
+.reading { margin: 16px 0; padding: 14px 18px; background: var(--card); border: 1px solid var(--rule); border-left: 4px solid var(--accent); border-radius: 6px; }
+.reading h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+.reading p { margin: 0 0 6px; max-width: 900px; font-size: 15px; }
+.reading p:last-child { margin-bottom: 0; }
+.reading a { color: var(--accent); }
+.reading .pill { padding: 0 7px; font-size: inherit; font-weight: 600; }
 .legend-bar {
   display: flex;
   justify-content: space-between;
@@ -1280,6 +1288,135 @@ def verification_html(doc: dict | None) -> str:
     return "".join(out)
 
 
+# The event behind each hazard, for a sentence: "a 53% chance of 25 mm of rain or more in 24 hours".
+EVENT_TEXT = {
+    "wind": "gusts of {v} km/h or more",
+    "lowcloud": "cloud covering {v}% or more of the sky in the lowest 3 km",
+    "ceiling": "a cloud ceiling at or below {v} m",
+    "vis": "visibility at or below {v} m",
+    "rain": "{v} mm of rain or more in 24 hours",
+    "snow": "{v} cm of snow or more in 24 hours",
+    "icing": "precipitation of {w} mm/h or more at or below freezing",
+    "tstorm": "thunderstorm conditions (CAPE of {v} J/kg or more with rain)",
+    "heat": "a temperature of {v} °C or more",
+    "cold": "a temperature of {v} °C or lower",
+}
+COLOUR_ORDER = {"green": 0, "yellow": 1, "amber": 2, "red": 3}
+
+
+def behind_colour(v: dict) -> tuple[str, float]:
+    """The threshold that explains a hazard's colour, and its probability: the same rule as shown() in the page script."""
+    if v["colour"] == "red":
+        return "red", v["p_red"]
+    if v["p_amber"] >= (0.45 if v["colour"] == "amber" else 0.2):
+        return "amber", v["p_amber"]
+    return "red", v["p_red"]
+
+
+def event_text(hazard: dict, level: str) -> str:
+    text = EVENT_TEXT.get(hazard["id"])
+    if not text:
+        return f"reaching the {level} threshold"
+    return text.format(v=f"{hazard[level]:,.0f}".replace("-", "−"), w=f'{(hazard.get("with") or {}).get(level, 0):g}')
+
+
+def _weekday(iso: str) -> str:
+    """"Thursday 7 January" for "2027-01-07"."""
+    d = datetime.strptime(iso, "%Y-%m-%d")
+    return f"{d:%A} {d.day} {d:%B}"
+
+
+def generated_text(iso) -> str:
+    """"1 January 2027, 18:13 UTC": the page script rewrites it in the reader's own time zone."""
+    try:
+        d = datetime.strptime(str(iso), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return str(iso)
+    return f"{d.day} {d:%B %Y, %H:%M} UTC"
+
+
+def highest_hazard(forecast_doc: dict) -> tuple[dict, dict, dict, int] | None:
+    """(zone, day, hazard values with their id, number of points that share it) for the highest colour, then the highest
+    chance in whole percent, then the earliest day. None when no point is above Green."""
+    best, sharing = None, set()
+    for i, z in enumerate(forecast_doc.get("zones") or []):
+        for d in z.get("days") or []:
+            for hid, v in (d.get("hazards") or {}).items():
+                rank = COLOUR_ORDER.get(v.get("colour"), 0)
+                if not rank:
+                    continue
+                key = (rank, round(100 * behind_colour(v)[1]))
+                if best is None or key > best[0]:
+                    best, sharing = (key, (d["day"], i), z, d, {**v, "id": hid}), {z["id"]}
+                elif key == best[0]:
+                    sharing.add(z["id"])
+                    if (d["day"], i) < best[1]:
+                        best = (key, (d["day"], i), z, d, {**v, "id": hid})
+    return (best[2], best[3], best[4], len(sharing)) if best else None
+
+
+def reading_html(forecast_doc: dict, verification: dict | None) -> str:
+    """"Today's reading": the highest hazard of the forecast, how many zones are above Green, and how many forecasts have
+    been checked. Every figure comes from the forecast and the scores of this build."""
+    from html import escape
+    from tic_doctrine import likelihood
+    zones = forecast_doc.get("zones") or []
+    days = (zones[0].get("days") or []) if zones else []
+    if not days:
+        return ""
+    hazards = {h["id"]: h for h in forecast_doc.get("hazards") or []}
+    span = f'the {len(days)} days from {_weekday(days[0]["day"])}'
+    pill = lambda c: f'<span class="pill col-{c}">{c.title()}</span>'  # noqa: E731
+    worst: dict[str, int] = {}       # each conflict zone's highest colour, over its forecast points
+    unread = set()                   # zones with a point that no model sent values for on any day
+    for z in zones:
+        zid = z.get("zone_id") or z["id"]
+        worst[zid] = max([worst.get(zid, 0)] + [COLOUR_ORDER.get(d.get("colour"), 0) for d in z["days"]])
+        if not any(d.get("hazards") for d in z["days"]):
+            unread.add(zid)
+    out = []
+    top = highest_hazard(forecast_doc)
+    if top:
+        z, d, v, sharing = top
+        level, p = behind_colour(v)
+        h = hazards.get(v["id"]) or {"id": v["id"], "name": v["id"]}
+        name = h["name"][0].lower() + h["name"][1:]
+        term = likelihood.term_for(max(0.01, min(0.99, p)))["term"].lower()
+        where = (f'<a href="#zone-{escape(z["id"], quote=True)}">{escape(z.get("station") or z["name"])}</a> '
+                 f'({escape(z["name"])})')
+        out.append(f'The highest hazard in {span} is {escape(name)} at {where} on {_weekday(d["day"])}, which is '
+                   f'{pill(v["colour"])}. The chance of {escape(event_text(h, level) if level in h else "the event")} that '
+                   f'day is {round(100 * p)}% ({escape(term)}).')
+        if sharing > 1:
+            others = sharing - 1
+            out[0] += f' {_plural(others, "other forecast point")} {"has" if others == 1 else "have"} the same colour and chance.'
+        above = [c for c in worst.values() if c]
+        counts = [(colour, above.count(rank)) for colour, rank in (("red", 3), ("amber", 2)) if rank in above]
+        parts = [f'{"one reaches" if n == 1 else f"{n} reach"} {pill(colour)}' for colour, n in counts]
+        out.append(f'{len(above)} of the {len(worst)} conflict zones {"is" if len(above) == 1 else "are"} above Green on at '
+                   f'least one day' + (f', and {_and(parts)}' if parts else ", and none goes above Yellow") + ".")
+    else:
+        out.append(f'No forecast point goes above {pill("green")} in {span}.')
+    if unread:
+        out.append(f'The models sent no values for part of {_plural(len(unread), "zone")}, so the count may be too low.')
+    if verification and verification.get("resolved") and verification.get("first_day"):
+        scored = [hid for hid in verify.SCORED if any(
+            c["hazard"] == hid and c["lead_days"] == "all" and c.get("readable") for c in verification.get("scores") or [])]
+        text = (f'Vis has checked {verification["resolved"]:,} forecasts against airfield weather reports since '
+                f'{_day(verification["first_day"])}. ')
+        if scored:
+            plain = {**CHECKED_NAMES, "ceiling": "low ceiling", "tstorm": "thunderstorms"}
+            text += f'Enough events have followed to score the {_and([plain[x] for x in scored])} forecasts. '
+        else:
+            text += "Too few events have followed to score any hazard yet. "
+        if top and top[2]["id"] not in verify.SCORED:
+            text += f'{escape(name[0].upper() + name[1:])} forecasts are not checked. '
+        out.append(text + '<a href="#skill">Measured skill</a> gives the results.')
+    return ('    <section class="reading" id="todays-reading" aria-labelledby="reading-title">\n'
+            '      <h2 id="reading-title">Today’s reading</h2>\n'
+            + "".join(f"      <p>{t}</p>\n" for t in out) + "    </section>")
+
+
 def c3s_year(locations_doc: dict | None, forecast_doc: dict) -> str:
     """The year in the Copernicus notice (licence clause 5.1.2): when the climate cache was last built from ERA5,
     else the forecast's year."""
@@ -1353,7 +1490,9 @@ def build(forecast_doc: dict, out_dir: Path | None = None, verification: dict | 
             "<!--VIS-C3S-YEAR-->", c3s_year(locations_doc, forecast_doc)).replace(
             "<!--VIS-CHECKED-->", checked_text()).replace(
             "<!--VIS-CEILING-LIMITS-->", ceiling_limits_html(forecast_doc)).replace(
-            "<!--VIS-GIBS-->", wxmap.gibs_sources_span(wxmap_doc)),
+            "<!--VIS-GIBS-->", wxmap.gibs_sources_span(wxmap_doc)).replace(
+            "<!--VIS-GENERATED-->", generated_text(forecast_doc.get("generated_at"))).replace(
+            "<!--VIS-READING-->", reading_html(forecast_doc, verification)),
         "style.css": STYLE_CSS,
         "vis.js": VIS_JS,
         "_headers": HEADERS,

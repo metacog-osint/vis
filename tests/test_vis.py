@@ -1349,6 +1349,64 @@ class WxMapTests(unittest.TestCase):
         for name, pat in (("tic-swx.js", r"^/\*! tic-swx\.js v\d+\.\d+"), ("tic-swx.css", r"^/\*! tic-swx\.css v\d+\.\d+")):
             self.assertRegex((ROOT / "site" / name).read_text(encoding="utf-8"), pat)
 
+    def _reading(self, gusts, verification=None, days=2):
+        """The page built for the first len(gusts) points, each with the same gust speed in both models."""
+        points = forecast.expand_points(forecast.load_zones())[:len(gusts)]
+        models = [_synthetic_model(hours=24 * days, members=4, gust=g) for g in gusts]
+        doc = forecast.build_forecast_doc(points, {"ncep_gefs025": models, "ecmwf_ifs025": models}, days=days,
+                                          generated_at="2026-10-31T00:00:00Z")
+        for z in doc["zones"]:      # wind alone, so the synthetic weather's other hazards do not decide the reading
+            for d in z["days"]:
+                d["hazards"] = {"wind": d["hazards"]["wind"]}
+                d["colour"] = d["hazards"]["wind"]["colour"]
+        html = build_site.build(doc, verification=verification)["index.html"]
+        m = re.search(r'<section class="reading".*?</section>', html, re.S)
+        return doc, html, " ".join(re.sub(r"<[^>]+>", "", m.group(0)).split())
+
+    def test_todays_reading_names_the_highest_hazard_and_counts_zones(self):
+        doc, html, text = self._reading([110.0, 20.0, 75.0, 20.0, 20.0])
+        zones = {z["zone_id"] for z in doc["zones"]}
+        top = doc["zones"][0]
+        self.assertIn(f'is strong wind at {top["station"]} ({top["name"]}) on ', text)
+        self.assertIn("which is Red. The chance of gusts of 90 km/h or more that day is 100% (almost certain).", text)
+        self.assertIn(f'2 of the {len(zones)} conflict zones are above Green on at least one day, and one reaches Red '
+                      'and one reaches Amber.', text)
+        self.assertIn(f'href="#zone-{top["id"]}"', html)
+        self.assertLess(html.index('id="todays-reading"'), html.index('id="vis-table"'))
+        self.assertNotIn("Vis has checked", text)          # no scores in this build, so no claim about them
+
+    def test_todays_reading_says_when_every_zone_is_green_and_when_points_tie(self):
+        _, _, text = self._reading([20.0, 20.0])
+        self.assertIn("No forecast point goes above Green in the 2 days from", text)
+        self.assertNotIn("highest hazard", text)
+        doc, _, text = self._reading([75.0, 75.0, 75.0])
+        self.assertIn(f'at {doc["zones"][0]["station"]} (', text)   # the first of the equals
+        self.assertIn("2 other forecast points have the same colour and chance.", text)
+
+    def test_todays_reading_takes_the_threshold_that_sets_the_colour(self):
+        self.assertEqual(build_site.behind_colour({"colour": "amber", "p_amber": 0.3, "p_red": 0.25}), ("red", 0.25))
+        self.assertEqual(build_site.behind_colour({"colour": "amber", "p_amber": 0.5, "p_red": 0.25}), ("amber", 0.5))
+        self.assertEqual(build_site.behind_colour({"colour": "yellow", "p_amber": 0.1, "p_red": 0.06}), ("red", 0.06))
+        for h in forecast.HAZARDS:
+            for level in ("amber", "red"):
+                self.assertNotIn("threshold", build_site.event_text(h, level), h["id"])
+        cold = next(h for h in forecast.HAZARDS if h["id"] == "cold")
+        self.assertEqual(build_site.event_text(cold, "amber"), "a temperature of −15 °C or lower")
+
+    def test_todays_reading_reads_the_scores_and_the_time_is_in_the_page(self):
+        scores = [{"hazard": "vis", "level": "amber", "lead_days": "all", "readable": True, "threshold": 3000.0,
+                   "unit": "m", "n": 1000, "events": 40},
+                  {"hazard": "wind", "level": "amber", "lead_days": "all", "readable": False, "threshold": 65.0,
+                   "unit": "km/h", "n": 1000, "events": 0}]
+        _, html, text = self._reading([75.0], {"resolved": 12345, "unresolved": 0, "first_day": "2026-11-19",
+                                               "last_day": "2026-12-30", "rules": {}, "scores": scores})
+        self.assertIn("Vis has checked 12,345 forecasts against airfield weather reports since 19 November 2026. "
+                      "Enough events have followed to score the visibility forecasts. Measured skill gives the results.", text)
+        self.assertIn('<a href="#skill">Measured skill</a>', html)
+        self.assertEqual(html.count("31 October 2026, 00:00 UTC"), 2)   # the stamp and the footer, without script
+        self.assertNotIn("Loading forecast", html)
+        self.assertNotIn("<!--VIS-", html)
+
     def test_site_has_map_above_the_table_and_csp_allows_only_the_tile_hosts(self):
         doc = forecast.build_forecast_doc(forecast.load_zones()[:1], {
             "ncep_gefs025": [_synthetic_model(hours=72)], "ecmwf_ifs025": [_synthetic_model(hours=72)]},
