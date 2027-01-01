@@ -101,32 +101,6 @@ INDEX_HTML = """<!doctype html>
     <!-- Sections row (tic-tabs.js from the hub): one group at a time on a phone, a jumping row wider -->
     <div data-tic-tabs>
     <div id="sec-forecast" data-tab-label="Forecast">
-    <section class="wx-card" id="weather-map" aria-labelledby="wx-title">
-      <div class="wx-top">
-        <div>
-          <h2 id="wx-title">Weather map</h2>
-          <p class="small" id="wx-note">Recent satellite imagery, radar, lightning, the jet stream, snow, smoke and hail, with Vis’s forecast points coloured by its outlook for the current UTC day.</p>
-        </div>
-        <button type="button" id="wx-open" class="wx-btn wx-open">Show the map</button>
-        <div class="wx-loop" id="wx-loop" hidden>
-          <button type="button" id="wx-play" class="wx-btn wx-play">Play loop</button>
-          <input type="range" id="wx-frame" min="0" max="0" value="0" disabled aria-label="Frame">
-          <span id="wx-time" class="mono wx-time" aria-live="polite">–</span>
-        </div>
-      </div>
-      <div id="wx-body" hidden>
-        <div class="wx-controls">
-          <div id="wx-products" class="wx-products" role="group" aria-label="Imagery"></div>
-        </div>
-        <div id="wx-overlays" class="wx-overlays" role="group" aria-label="Overlays"><label class="wx-check"><input type="checkbox" id="wx-points" checked> Forecast points</label></div>
-        <p id="wx-otime" class="small wx-otime" hidden></p>
-        <div id="wx-map" class="wx-map" role="region" aria-label="Weather map"></div>
-        <ul id="wx-overlay-notes" class="small wx-notes" hidden></ul>
-        <p id="wx-status" class="small wx-status" role="status" hidden></p>
-      </div>
-      <p class="small wx-foot">The map loads only when you open it (about 2 MB of imagery); a loop loads only when you press Play. What it shows was measured, then reached the map later: NASA’s GOES and Himawari imagery about an hour after the scan, Meteosat about 30 minutes, radar a few minutes, IMERG precipitation several hours, the night band and night lights a day or two. Each frame names its own time. Jet stream, snow, smoke and hail come from the last site build. Not for flight planning.</p>
-    </section>
-
     <section class="legend-bar" aria-label="Colour key">
       <div class="matrix-pills">
         <span class="pill col-green"><b>Green</b> · No significant impact</span>
@@ -135,6 +109,7 @@ INDEX_HTML = """<!doctype html>
         <span class="pill col-red"><b>Red</b> · Take action</span>
       </div>
       <div class="chips-note">
+        <span class="chips-hint phone-only">Each row is one forecast point and its seven days: G is Green, Y Yellow, A Amber and R Red. Select the row to read each day.</span>
         <span class="chips-hint">Select a forecast point’s name for its forecast, charts and climate.</span>
         <span class="chip chip-conf" title="Set by rule from the forecast centres that supply the hazard: moderate when both NOAA and ECMWF do, low when only one does (visibility comes from NOAA alone, low cloud from ECMWF alone, and a centre whose run is over 24 hours old is left out). It goes no higher until the forecasts' calibration is measured: the scores against METARs in “Measured skill” have started, and most of their rows are still too few to read.">Confidence: moderate with two centres, low with one (set by rule, not from the scores)</span>
       </div>
@@ -142,11 +117,35 @@ INDEX_HTML = """<!doctype html>
 
     <!-- A window about ten rows tall that scrolls, header kept in view, with "Show all" (tic-fold.js from the hub) -->
     <div class="table-wrap" tabindex="0">
-      <table id="vis-table" class="vis-table" data-tic-fold aria-label="Seven-day operational weather and illumination by zone">
-        <thead id="vis-thead"></thead>
-        <tbody id="vis-tbody"></tbody>
+      <table id="vis-table" class="vis-table" role="table" data-tic-fold aria-label="Seven-day operational weather and illumination by zone">
+        <thead id="vis-thead" role="rowgroup"></thead>
+        <tbody id="vis-tbody" role="rowgroup"></tbody>
       </table>
     </div>
+
+    <section class="wx-card" id="weather-map" aria-labelledby="wx-title">
+      <div class="wx-top">
+        <h2 id="wx-title">Weather map</h2>
+        <button type="button" id="wx-open" class="wx-btn wx-open">Show the map (about 2 MB)</button>
+        <div class="wx-loop" id="wx-loop" hidden>
+          <button type="button" id="wx-play" class="wx-btn wx-play">Play loop</button>
+          <input type="range" id="wx-frame" min="0" max="0" value="0" disabled aria-label="Frame">
+          <span id="wx-time" class="mono wx-time" aria-live="polite">–</span>
+        </div>
+      </div>
+      <div id="wx-body" hidden>
+        <p class="small" id="wx-note">Recent satellite imagery, radar, lightning, the jet stream, snow, smoke and hail, with Vis’s forecast points coloured by its outlook for the current UTC day.</p>
+        <div class="wx-controls">
+          <div id="wx-products" class="wx-products" role="group" aria-label="Imagery"></div>
+        </div>
+        <div id="wx-overlays" class="wx-overlays" role="group" aria-label="Overlays"><label class="wx-check"><input type="checkbox" id="wx-points" checked> Forecast points</label></div>
+        <p id="wx-otime" class="small wx-otime" hidden></p>
+        <div id="wx-map" class="wx-map" role="region" aria-label="Weather map"></div>
+        <ul id="wx-overlay-notes" class="small wx-notes" hidden></ul>
+        <p id="wx-status" class="small wx-status" role="status" hidden></p>
+        <p class="small wx-foot">A loop loads only when you press Play. What it shows was measured, then reached the map later: NASA’s GOES and Himawari imagery about an hour after the scan, Meteosat about 30 minutes, radar a few minutes, IMERG precipitation several hours, the night band and night lights a day or two. Each frame names its own time. Jet stream, snow, smoke and hail come from the last site build. Not for flight planning.</p>
+      </div>
+    </section>
     </div>
 
     <div id="sec-space" data-tab-label="Space weather">
@@ -189,7 +188,7 @@ INDEX_HTML = """<!doctype html>
         <tbody id="swx-tbody"></tbody>
       </table>
     </div>
-    <p class="small" id="swx-credit"></p>
+    <p class="small">The credits for this data are in <a href="#sources">Sources</a>.</p>
     </div>
     <section class="method-grid" aria-label="Space weather rules and forecast check">
       <div class="card">
@@ -258,7 +257,8 @@ INDEX_HTML = """<!doctype html>
           <li><b>Point detail forecast:</b> <a href="https://open-meteo.com/en/docs" rel="noopener">Open-Meteo Forecast API</a> (best-match national and global models), CC BY 4.0, free for non-commercial use.</li>
           <li><b>Climatology:</b> ERA5 reanalysis through <a href="https://open-meteo.com/en/docs/historical-weather-api" rel="noopener">Open-Meteo’s Historical Weather API</a>, CC BY 4.0; contains modified Copernicus Climate Change Service information <!--VIS-C3S-YEAR-->; neither the European Commission nor ECMWF is responsible for any use that may be made of the Copernicus information or data it contains. Normals 1991–2020; records since 1991, for the 25 km grid cell, not the station.</li>
           <li><b>Elevation:</b> Copernicus DEM GLO-90 through Open-Meteo’s Elevation API.</li>
-          <li><b>Space weather:</b> <a href="https://noisefloor.theintelligence.company/" rel="noopener">Noisefloor</a>’s published record (<a href="https://noisefloor.theintelligence.company/data/swx/current.json" rel="noopener">contract nf-swx/1</a>), which carries the NOAA Space Weather Prediction Center’s forecast and measurements (US Government work, public domain) and derived values of the European Space Agency’s modelled scintillation nowcast (Data provided by the European Space Agency (ESA) as part of its Space Safety Programme (S2P). © ESA). <b>Magnetic latitude:</b> computed by Vis from the International Geomagnetic Reference Field, 14th generation (IAGA; coefficients from NOAA NCEI).</li>
+          <li><b>Space weather:</b> <a href="https://noisefloor.theintelligence.company/" rel="noopener">Noisefloor</a>’s published record (<a href="https://noisefloor.theintelligence.company/data/swx/current.json" rel="noopener">contract nf-swx/1</a>), which carries the NOAA Space Weather Prediction Center’s forecast and measurements (US Government work, public domain) and derived values of the European Space Agency’s modelled scintillation nowcast (Data provided by the European Space Agency (ESA) as part of its Space Safety Programme (S2P). © ESA). <b>Magnetic latitude:</b> computed by Vis from the International Geomagnetic Reference Field, 14th generation (IAGA; coefficients from NOAA NCEI).
+            <details class="terms"><summary>Credits carried in the space weather file</summary><p class="small" id="swx-credit">The credits load with the space weather outlook.</p></details></li>
           <li><b>Zones:</b> Watchfloor’s conflict zones. <b>Reference points:</b> chosen by Vis (<a href="https://github.com/metacog-osint/vis/blob/main/config/points.json" rel="noopener">list</a>).</li>
           <li><b>Fonts:</b> IBM Plex, SIL Open Font License.</li>
         </ul>
@@ -552,7 +552,7 @@ table.skill caption { text-align: left; font-weight: 600; padding: 2px 0 6px; }
 .tic-data a { display: inline-flex; align-items: center; min-height: 24px; text-decoration: underline; text-underline-offset: 2px; }
 .tic-data a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 @media (max-width: 760px) { .tic-data { gap: 2px 14px; } .tic-data-k { flex-basis: 100%; } }
-.card a { color: var(--accent); }
+.card a, .swx-line a { color: var(--accent); }
 .stale {
   margin: 14px 0 0;
   padding: 9px 12px;
@@ -574,18 +574,18 @@ table.skill caption { text-align: left; font-weight: 600; padding: 2px 0 6px; }
   background: var(--card);
   border: 1px solid var(--rule);
   border-radius: 6px;
-  padding: 14px 16px 10px;
+  padding: 10px 16px;
   margin: 16px 0 4px;
 }
-.wx-card h2 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+.wx-card h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .wx-top {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }
-.wx-top .small { max-width: 760px; }
+#wx-note { max-width: 760px; margin-top: 8px; }
 .wx-loop { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wx-loop input[type=range] { width: 150px; accent-color: var(--accent); }
 .wx-time { font-size: 12px; color: var(--muted); min-width: 12ch; }
@@ -649,6 +649,39 @@ table.skill caption { text-align: left; font-weight: 600; padding: 2px 0 6px; }
   white-space: nowrap;
   border: 0;
 }
+/* The forecast table on a phone: a row is the point's name and seven day colours, and opens to the full text of each
+   day (.open, set by the page script). Wider screens show the whole table, so these parts are hidden there. */
+.phone-only, .row-open, .day-letter, .day-name { display: none; }
+@media (max-width: 760px) {
+  .phone-only { display: block; }
+  .chips-note { display: grid; gap: 6px; }
+  #vis-table, #vis-table tbody { display: block; }
+  #vis-table thead { display: block; position: sticky; top: 0; z-index: 2; background: var(--card); }
+  #vis-table tr { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+  #vis-table thead th { padding: 4px 0; text-align: center; font-size: 12px; line-height: 1.25; }
+  #vis-table thead th .wd { display: block; }
+  #vis-table thead th .station-meta { display: none; }
+  #vis-table thead th:first-child, #vis-table thead th:last-child,
+  #vis-table tr:not(.open) .day-word, #vis-table tr:not(.open) .driver-line { position: absolute; width: 1px; height: 1px;
+    margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  #vis-table tbody tr { padding: 6px 0 8px; border-top: 1px solid var(--rule); }
+  #vis-table tbody th { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    column-gap: 8px; min-width: 0; padding: 2px 0; border: 0; background: none; }
+  #vis-table tbody th .station-meta { grid-column: 1; }
+  #vis-table .row-open { display: inline-flex; grid-column: 2; grid-row: 1 / span 2; align-items: center; min-height: 44px;
+    padding: 4px 10px; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent); background: var(--card);
+    border: 1px solid var(--rule); border-radius: 6px; cursor: pointer; }
+  #vis-table .row-open::after { content: "+"; margin-left: 6px; }
+  #vis-table .open .row-open::after { content: "−"; }
+  #vis-table .row-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #vis-table .day-cell { min-width: 0; }
+  #vis-table tr:not(.open) .day-cell { padding: 5px 0; text-align: center; cursor: pointer; }
+  #vis-table tr:not(.open) .day-head { margin: 0; font-size: 13px; }
+  #vis-table tr:not(.open) .day-letter { display: inline; }
+  #vis-table tr:not(.open) .night-cell, #vis-table tr:not(.open) .row-more { display: none; }
+  #vis-table .open .day-cell, #vis-table .open .night-cell { grid-column: 1 / -1; min-width: 0; }
+  #vis-table .open .day-name { display: inline; }
+}
 /* Skip link and noscript line (ideas#300) */
 .skip { position: absolute; left: -9999px; top: 8px; z-index: 100; background: var(--card); color: var(--accent); padding: 6px 10px; border: 1px solid var(--rule); border-radius: 4px; }
 .skip:focus { left: 8px; }
@@ -669,6 +702,7 @@ function fmtDay(iso) {
   const d = new Date(iso + "T00:00:00Z");
   return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
+const fmtHead = (iso) => fmtDay(iso).replace(/^(\\w+) /, '<span class="wd">$1</span> ');   // a phone puts the weekday on its own line
 
 const T = window.TicTime;
 // Two runs a day, but GitHub starts scheduled runs late on this account (gaps of up to about 16 hours measured,
@@ -701,6 +735,8 @@ function timePair(iso, tz) {
 const when = (g) => (T ? T.format(g, { year: true }) : g.replace("T", " ").slice(0, 16) + " UTC");
 
 const RANK = { green: 0, yellow: 1, amber: 2, red: 3 };
+// A day's heading: the colour word, its first letter for a phone's closed row, and the day for a phone's open row.
+const dayHead = (day, word, letter) => `<div class="day-head"><span class="day-name">${esc(fmtDay(day))}: </span><span class="day-word">${esc(word)}</span><span class="day-letter" aria-hidden="true">${esc(letter)}</span></div>`;
 
 // The threshold that explains a hazard's colour under the matrix, and its probability: Amber can come from a 20%
 // chance of the red threshold, Yellow from a 5% chance of it.
@@ -722,18 +758,18 @@ function dayCell(d, hz) {
     const trial = v.capped_from && k === "tstorm" ? ` <span class="small" title="This hazard is on trial and shown at most ${esc(v.colour)}; without the cap this cell would be ${esc(v.capped_from)}.">(on trial: ${esc(v.capped_from)} without the cap)</span>` : "";
     return `<div class="driver-line"><b>${esc(hz[k]?.name || k)}${esc(lim)}</b>: ${esc(term)} · <span class="mono">${Math.round(p * 100)}%</span>${sev}${trial}</div>`;
   });
-  if (d.short) return '<td class="day-cell col-none"><div class="day-head">TOO SHORT</div><div class="driver-line">Too little of this UTC day was left at the build to judge a hazard</div></td>';
-  if (d.colour === "none") return '<td class="day-cell col-none"><div class="day-head">NO DATA</div><div class="driver-line">No model sent values for this day</div></td>';
-  return `<td class="day-cell col-${esc(d.colour)}"><div class="day-head">${esc(d.colour.toUpperCase())}</div>${
+  if (d.short) return `<td role="cell" class="day-cell col-none">${dayHead(d.day, "TOO SHORT", "–")}<div class="driver-line">Too little of this UTC day was left at the build to judge a hazard</div></td>`;
+  if (d.colour === "none") return `<td role="cell" class="day-cell col-none">${dayHead(d.day, "NO DATA", "–")}<div class="driver-line">No model sent values for this day</div></td>`;
+  return `<td role="cell" class="day-cell col-${esc(d.colour)}">${dayHead(d.day, d.colour.toUpperCase(), d.colour[0].toUpperCase())}${
     lines.join("") || '<div class="driver-line">All hazards below Yellow</div>'
   }</td>`;
 }
 
 function nightCell(n, tz) {
-  if (!n) return '<td class="night-cell"><div>No current night in this forecast</div></td>';
+  if (!n) return '<td role="cell" class="night-cell"><div>No current night in this forecast</div></td>';
   const lowH = Math.floor((n.dark_low_light_min || 0) / 60);
   const lowM = (n.dark_low_light_min || 0) % 60;
-  return `<td class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · low-light dark <span class="mono">${lowH}h ${lowM}m</span></div>
+  return `<td role="cell" class="night-cell"><div><b>${esc(n.moon_phase || "Moon")}, ${Math.round((n.moon_lit || 0) * 100)}% lit</b> · low-light dark <span class="mono">${lowH}h ${lowM}m</span></div>
     <div>Sunset ${timePair(n.sunset_dusk, tz)}</div>
     <div>Civil dusk ${timePair(n.civil_dusk, tz)}</div>
     <div>Civil dawn ${timePair(n.civil_dawn, tz)}</div>
@@ -796,17 +832,27 @@ function reachList() {
     .map((x) => `<li><b>${esc(x.z.station)} · ${esc(x.z.icao)}</b>: ${esc(reachCompact(x))}</li>`).join("")}</ul>`;
 }
 
+// Rows opened on a phone, by point id, so a redraw (a new time zone) keeps them open.
+const OPEN = new Set();
+function setRow(tr, on) {
+  const id = tr.id.replace(/^zone-/, "");
+  if (on) OPEN.add(id); else OPEN.delete(id);
+  tr.classList.toggle("open", on);
+  tr.querySelector(".row-open")?.setAttribute("aria-expanded", String(on));
+}
+
 function rowHead(z) {
   // The station opens the point's detail pop-up (locdetail.js); the button carries the point id.
   const btn = `<button type="button" class="loc-open" data-loc="${esc(z.id)}" title="Forecast, charts and climate for ${esc(z.station)}">${esc(z.station)} · ${esc(z.icao)}</button>`;
   const short = reachShort(REACH[z.id]);
-  const mark = short ? `<span class="cig-reach" title="${esc(reachLong(REACH[z.id]))}">${esc(short)}</span>` : "";
-  const nm = z.no_metar_since ? `<span class="no-metar" title="No METAR from this station since ${esc(z.no_metar_since)}, so its forecasts cannot be checked">Not scored: no report since ${esc(z.no_metar_since)}</span>` : "";
-  const meta = `${btn} <span class="mono">(${z.lat.toFixed(2)}, ${z.lon.toFixed(2)})</span>${mark}${nm}`;
+  const mark = short ? `<span class="cig-reach row-more" title="${esc(reachLong(REACH[z.id]))}">${esc(short)}</span>` : "";
+  const nm = z.no_metar_since ? `<span class="no-metar row-more" title="No METAR from this station since ${esc(z.no_metar_since)}, so its forecasts cannot be checked">Not scored: no report since ${esc(z.no_metar_since)}</span>` : "";
+  const meta = `${btn} <span class="mono row-more">(${z.lat.toFixed(2)}, ${z.lon.toFixed(2)})</span>${mark}${nm}`;
+  const open = `<button type="button" class="row-open" aria-expanded="${OPEN.has(z.id)}">Days<span class="sr"> at ${esc(z.station)}</span></button>`;
   if (z.role === "alternate") {
-    return `<th scope="row" class="alt-head"><span class="sr">${esc(z.name)}, </span>Alternate point<span class="station-meta">${meta}</span></th>`;
+    return `<th scope="row" role="rowheader" class="alt-head"><span><span class="sr">${esc(z.name)}, </span>Alternate point</span><span class="station-meta">${meta}</span>${open}</th>`;
   }
-  return `<th scope="row">${esc(z.name)}<span class="station-meta">${meta}</span></th>`;
+  return `<th scope="row" role="rowheader"><span>${esc(z.name)}</span><span class="station-meta">${meta}</span>${open}</th>`;
 }
 
 function limit(h) {                               // "≥ 65 km/h", "≤ 3000 m", "≤ 0 C with ≥ 1 mm/h"
@@ -852,13 +898,13 @@ async function init() {
   const dayHours = doc.zones[0]?.days?.[0]?.hours ?? 24;   // today's column counts only the hours still ahead
   const dayFrom = doc.zones[0]?.days?.[0]?.from;
   const thead = document.getElementById("vis-thead");
-  thead.innerHTML = `<tr><th scope="col">Zone and forecast point</th>${days
-    .map((d, i) => `<th scope="col">${esc(fmtDay(d))}${i === 0 && dayHours < 24 ? `<span class="station-meta">${esc(`from ${T ? T.format(dayFrom) : dayFrom.replace("T", " ") + " UTC"}`)}</span>` : ""}</th>`)
-    .join("")}<th scope="col">Tonight’s light</th></tr>`;
+  thead.innerHTML = `<tr role="row"><th scope="col" role="columnheader">Zone and forecast point</th>${days
+    .map((d, i) => `<th scope="col" role="columnheader">${fmtHead(d)}${i === 0 && dayHours < 24 ? `<span class="station-meta">${esc(`from ${T ? T.format(dayFrom) : dayFrom.replace("T", " ") + " UTC"}`)}</span>` : ""}</th>`)
+    .join("")}<th scope="col" role="columnheader">Tonight’s light</th></tr>`;
 
   const tbody = document.getElementById("vis-tbody");
   tbody.innerHTML = (doc.zones || [])
-    .map((z) => `<tr id="zone-${esc(z.id)}" class="${z.role === "alternate" ? "alt-row" : "ref-row"}">
+    .map((z) => `<tr role="row" id="zone-${esc(z.id)}" class="${z.role === "alternate" ? "alt-row" : "ref-row"}${OPEN.has(z.id) ? " open" : ""}">
         ${rowHead(z)}
         ${(z.days || []).map((d) => dayCell(d, hz)).join("")}
         ${nightCell(tonight([z.night_before, ...(z.days || []).map((d) => d.night)]), z.tz)}
@@ -880,11 +926,25 @@ async function init() {
 
 // A link to a zone's row (#zone-..., from COP) lands before the rows are drawn; land it once they are
 // (19 Nov 2026: every row below the first stopped 1,800 to 3,400 px short).
-function land() {
+function hashTarget() {
   const id = location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : "";
   const el = id ? document.getElementById(id) : null;
+  if (el && el.matches("#vis-tbody > tr")) setRow(el, true);   // on a phone the linked row arrives open
+  return el;
+}
+function land() {
+  const el = hashTarget();
   if (el) el.scrollIntoView({ block: "start" });
 }
+window.addEventListener("hashchange", hashTarget);
+
+// A phone's closed row opens from its button or a tap on its colours; its button closes it.
+document.getElementById("vis-tbody").addEventListener("click", (ev) => {
+  const tr = ev.target.closest("tr");
+  if (!tr) return;
+  if (ev.target.closest(".row-open")) setRow(tr, !tr.classList.contains("open"));
+  else if (ev.target.closest(".day-cell") && !tr.classList.contains("open")) setRow(tr, true);
+});
 
 init().then((doc) => { land(); setupDetail({ hazardList: doc.hazards || [], points: doc.zones || [] }); }, () => {});
 if (T) { T.mountSettings(document.getElementById("time-settings")); T.onChange(() => init()); }

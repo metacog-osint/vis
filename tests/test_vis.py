@@ -1349,6 +1349,40 @@ class WxMapTests(unittest.TestCase):
         for name, pat in (("tic-swx.js", r"^/\*! tic-swx\.js v\d+\.\d+"), ("tic-swx.css", r"^/\*! tic-swx\.css v\d+\.\d+")):
             self.assertRegex((ROOT / "site" / name).read_text(encoding="utf-8"), pat)
 
+    def test_space_weather_credits_sit_in_the_sources_card(self):
+        html = build_site.INDEX_HTML
+        self.assertEqual(html.count('id="swx-credit"'), 1)
+        self.assertLess(html.index('<div class="card" id="sources">'), html.index('id="swx-credit"'))
+        self.assertIn("The credits for this data are in <a href=\"#sources\">Sources</a>.", html.split('id="sec-method"')[0])
+
+    def test_a_phone_row_is_seven_colours_and_opens_to_the_days(self):
+        import shutil
+        import subprocess
+        js, css = build_site.VIS_JS, build_site.STYLE_CSS
+        phone = css.split("/* The forecast table on a phone")[1]
+        self.assertIn("grid-template-columns: repeat(7, minmax(0, 1fr))", phone)
+        self.assertIn(".phone-only, .row-open, .day-letter, .day-name { display: none; }", phone)   # wider than a phone
+        for role in ("columnheader", "rowheader", "cell", "row"):
+            self.assertIn(f'role="{role}"', js)      # a grid layout can drop a table's own roles
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        src = [re.search(pat, js, re.S | re.M).group(0) for pat in (
+            r"^const MONTHS.*?;$", r"^const DAYS.*?;$", r"^function esc.*?^}$", r"^function fmtDay.*?^}$", r"^const fmtHead.*?$",
+            r"^const RANK.*?$", r"^const dayHead.*?$", r"^function dayCell.*?^}$")]
+        run = "\n".join(src) + """
+console.log(JSON.stringify([fmtHead("2027-01-07"), dayCell({day: "2027-01-07", colour: "amber", hazards: {}}, {}),
+  dayCell({day: "2027-01-07", colour: "none"}, {}), dayCell({day: "2027-01-07", colour: "none", short: true}, {})]))"""
+        r = subprocess.run([node, "-e", run], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        head, amber, none, short = json.loads(r.stdout)
+        self.assertEqual(head, '<span class="wd">Thu</span> 7 Jan')
+        self.assertIn('<span class="day-name">Thu 7 Jan: </span><span class="day-word">AMBER</span>'
+                      '<span class="day-letter" aria-hidden="true">A</span>', amber)
+        for cell, word in ((none, "NO DATA"), (short, "TOO SHORT")):    # grey, and never a colour's letter
+            self.assertIn("col-none", cell)
+            self.assertIn(f'<span class="day-word">{word}</span><span class="day-letter" aria-hidden="true">–</span>', cell)
+
     def _reading(self, gusts, verification=None, days=2):
         """The page built for the first len(gusts) points, each with the same gust speed in both models."""
         points = forecast.expand_points(forecast.load_zones())[:len(gusts)]
@@ -1407,13 +1441,17 @@ class WxMapTests(unittest.TestCase):
         self.assertNotIn("Loading forecast", html)
         self.assertNotIn("<!--VIS-", html)
 
-    def test_site_has_map_above_the_table_and_csp_allows_only_the_tile_hosts(self):
+    def test_site_has_map_below_the_table_and_csp_allows_only_the_tile_hosts(self):
         doc = forecast.build_forecast_doc(forecast.load_zones()[:1], {
             "ncep_gefs025": [_synthetic_model(hours=72)], "ecmwf_ifs025": [_synthetic_model(hours=72)]},
             days=3, generated_at="2026-10-31T18:00:00Z")
         files = build_site.build(doc)
         html = files["index.html"]
-        self.assertLess(html.index('id="wx-map"'), html.index('id="vis-table"'))
+        self.assertLess(html.index('id="todays-reading"'), html.index('id="vis-table"'))
+        self.assertLess(html.index('id="vis-table"'), html.index('id="weather-map"'))
+        # Closed, the map panel is one line: its title and its button. The notes wait in the hidden body.
+        closed = html.split('id="weather-map"')[1].split('<div id="wx-body" hidden>')[0]
+        self.assertNotIn("<p", closed)
         self.assertIn('src="wxmap.js"', html)
         csp = next(l for l in files["_headers"].splitlines() if "Content-Security-Policy" in l)
         self.assertIn("img-src 'self' data: https://gibs.earthdata.nasa.gov https://view.eumetsat.int "
