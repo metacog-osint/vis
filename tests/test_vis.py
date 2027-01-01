@@ -2357,6 +2357,20 @@ class PopupPageTests(unittest.TestCase):
         self.assertNotIn("Observed now", js)
         self.assertNotIn("age_min", js)
 
+    def test_each_part_says_whether_it_is_measured_forecast_or_computed(self):
+        js = self.JS.read_text(encoding="utf-8")
+        for heading, key, word in (("Latest METAR ${tag}", "metar", "Measured"), ("TAF", "taf", "Official forecast"),
+                                   ("Ensemble outlook", "ens", "Forecast"), ("Sun and moon", "sun", "Computed"),
+                                   ("Forecast and the past week", "det", "Forecast")):
+            self.assertIn(heading + '${sourceTag("' + key + '")}', js)
+            self.assertIn(f'  {key}: ["{word}", "', js)
+        self.assertIn("Tonight’s light is computed from the positions of the sun and the moon.", build_site.INDEX_HTML)
+
+    def test_glossary_links_go_to_the_shared_glossary(self):
+        links = re.findall(r'href="https://theintelligence\.company/glossary/(#[a-z-]+)?"', build_site.INDEX_HTML)
+        self.assertEqual(set(links), {"", "#ensemble-forecast", "#gefs", "#ecmwf", "#illumination", "#indicative-limit",
+                                      "#utc", "#likelihood", "#isr"})
+
     def test_metar_age_and_taf_validity_are_worked_out_when_the_page_is_read(self):
         import shutil
         import subprocess

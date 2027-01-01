@@ -60,6 +60,7 @@ h1 .sub {
   color: var(--muted);
   margin-left: 8px;
 }
+.lede a { color: inherit; }
 .lede {
   margin: 0;
   max-width: 780px;
