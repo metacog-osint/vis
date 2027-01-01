@@ -4,7 +4,7 @@ name: build
 # CLOUDFLARE_PAGES_TOKEN and CLOUDFLARE_ACCOUNT_ID; without them everything runs except the deploy.
 #
 # GitHub starts this account's scheduled runs hours late (gaps up to about 16 hours, 6-8 Nov 2026), so the hub's
-# tic-dispatch Worker starts this workflow at 09:45 and 21:45 UTC (hub dispatch/dispatch.js), after Open-Meteo
+# tic-dispatch Worker starts this workflow at 10:50 and 23:00 UTC (hub dispatch/dispatch.js), after Open-Meteo
 # publishes ECMWF's 00Z and 12Z ensemble runs. The cron
 # below is a fallback: the gate job skips a scheduled run when a build succeeded in the last 6 hours, since the
 # ensembles only change twice a day and a repeat run would spend Open-Meteo's allowance for nothing.
@@ -18,7 +18,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "13 10,22 * * *"
+    - cron: "13 11,23 * * *"
   workflow_dispatch:
 permissions:
   contents: read
